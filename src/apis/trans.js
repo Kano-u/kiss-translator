@@ -33,6 +33,8 @@ import {
   OPT_TRANS_ORCAROUTER,
   OPT_TRANS_REQUESTY,
   OPT_TRANS_CUSTOMIZE,
+  OPT_TRANS_DOUBAO,
+  OPT_TRANS_DOUBAO_VOLCENGINE,
   API_SPE_TYPES,
   INPUT_PLACE_FROM,
   INPUT_PLACE_TO,
@@ -69,6 +71,7 @@ import {
 } from "../config";
 import { genDeeplFree } from "./deepl";
 import { genBaidu } from "./baidu";
+import { genDoubao, parseDoubaoRes } from "./doubao";
 import { interpreter } from "../libs/interpreter";
 import {
   parseJsonObj,
@@ -1679,6 +1682,8 @@ const genReqFuncs = {
   [OPT_TRANS_ORCAROUTER]: genOrcaRouter,
   [OPT_TRANS_REQUESTY]: genRequesty,
   [OPT_TRANS_CUSTOMIZE]: genCustom,
+  [OPT_TRANS_DOUBAO]: genDoubao,
+  [OPT_TRANS_DOUBAO_VOLCENGINE]: genDoubao,
 };
 
 /**
@@ -1691,6 +1696,7 @@ const genInit = ({
   headers = {},
   userMsg = null,
   method = "POST",
+  credentials = null,
 }) => {
   if (!url) {
     throw new Error("genInit: url is empty");
@@ -1700,6 +1706,11 @@ const genInit = ({
     method,
     headers,
   };
+  // 豆包这类靠浏览器登录 Cookie 鉴权的接口需要显式凭据：fetch 跨域时默认按 same-origin，
+  // 不带 credentials 就拿不到 doubao.com 的 Cookie。
+  if (credentials) {
+    init.credentials = credentials;
+  }
   if (method !== "GET" && method !== "HEAD" && body) {
     let payload = JSON.stringify(body);
     const id = body?.params?.id;
@@ -1818,6 +1829,7 @@ export const genTransReq = async ({ reqHook, ...args }) => {
     headers = {},
     userMsg = null,
     method = "POST",
+    credentials = null,
   } = genReqFuncs[apiType](args);
 
   if (events && apiType === OPT_TRANS_GEMINI) {
@@ -1883,7 +1895,7 @@ export const genTransReq = async ({ reqHook, ...args }) => {
     }
   }
 
-  return genInit({ url, body, headers, userMsg, method });
+  return genInit({ url, body, headers, userMsg, method, credentials });
 };
 
 /**
@@ -1946,6 +1958,10 @@ export const parseTransRes = async (
 
   // todo: 根据结果抛出实际异常信息
   switch (apiType) {
+    case OPT_TRANS_DOUBAO:
+    case OPT_TRANS_DOUBAO_VOLCENGINE:
+      // 豆包只有流式端点，回退到非流式时响应体只可能是纯 JSON 错误体。
+      return parseDoubaoRes(res);
     case OPT_TRANS_GOOGLE:
       return [[res?.sentences?.map((item) => item.trans).join(" "), res?.src]];
     case OPT_TRANS_GOOGLE_2:

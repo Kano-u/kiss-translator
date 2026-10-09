@@ -22,7 +22,10 @@ import {
   OPT_TRANS_CLAUDE,
   OPT_TRANS_EPHONEAI,
   OPT_TRANS_APIMART,
+  OPT_TRANS_DOUBAO,
+  OPT_TRANS_DOUBAO_VOLCENGINE,
 } from "../config";
+import { doubaoStreamDelta } from "../apis/doubao";
 import {
   normalizeTranslationItem,
   parseLineTranslationSegments,
@@ -136,6 +139,10 @@ export const createAsyncQueue = () => {
  */
 export function getStreamDelta(json, apiType) {
   switch (apiType) {
+    case OPT_TRANS_DOUBAO:
+    case OPT_TRANS_DOUBAO_VOLCENGINE:
+      // 豆包 SSE 的 res 是整段译文而非增量，直接转成行协议文本增量。
+      return doubaoStreamDelta(json);
     case OPT_TRANS_OPENAI:
     case OPT_TRANS_DEEPSEEK:
     case OPT_TRANS_OPENCODEGO:

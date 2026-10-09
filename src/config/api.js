@@ -82,6 +82,8 @@ export const OPT_TRANS_OPENROUTER = "OpenRouter"; // OpenRouter 多模型聚合 
 export const OPT_TRANS_ORCAROUTER = "OrcaRouter"; // OrcaRouter 多模型聚合 API 翻译
 export const OPT_TRANS_REQUESTY = "Requesty"; // Requesty 多模型聚合 API 翻译
 export const OPT_TRANS_CUSTOMIZE = "Custom"; // 自定义翻译 API
+export const OPT_TRANS_DOUBAO = "Doubao"; // 豆包 AI 翻译（translate_service=1）
+export const OPT_TRANS_DOUBAO_VOLCENGINE = "DoubaoVolcengine"; // 豆包接口的火山引擎翻译（translate_service=0）
 
 // 内置支持的翻译引擎
 export const OPT_ALL_TRANS_TYPES = [
@@ -119,6 +121,8 @@ export const OPT_ALL_TRANS_TYPES = [
   OPT_TRANS_ORCAROUTER,
   OPT_TRANS_REQUESTY,
   OPT_TRANS_CUSTOMIZE,
+  OPT_TRANS_DOUBAO,
+  OPT_TRANS_DOUBAO_VOLCENGINE,
 ];
 
 export const OPT_LANGDETECTOR_ALL = [
@@ -142,6 +146,8 @@ export const API_SPE_TYPES = {
     OPT_TRANS_TENCENT,
     OPT_TRANS_VOLCENGINE,
     OPT_TRANS_YANDEXFREE,
+    OPT_TRANS_DOUBAO,
+    OPT_TRANS_DOUBAO_VOLCENGINE,
     OPT_TRANS_QWENMT,
   ]),
   // 大语言模型 AI 翻译引擎
@@ -219,6 +225,8 @@ export const API_SPE_TYPES = {
     OPT_TRANS_EPHONEAI,
     OPT_TRANS_APIMART,
     OPT_TRANS_CUSTOMIZE,
+    OPT_TRANS_DOUBAO,
+    OPT_TRANS_DOUBAO_VOLCENGINE,
   ]),
   // 支持带历史会话（Context）关联的翻译引擎
   context: new Set([
@@ -260,6 +268,8 @@ export const API_SPE_TYPES = {
     OPT_TRANS_REQUESTY,
     OPT_TRANS_EPHONEAI,
     OPT_TRANS_APIMART,
+    OPT_TRANS_DOUBAO,
+    OPT_TRANS_DOUBAO_VOLCENGINE,
   ]),
   // 官方推荐/赞助商的翻译服务
   sponsors: new Set([OPT_TRANS_EPHONEAI, OPT_TRANS_APIMART]),
@@ -1006,6 +1016,27 @@ export const OPT_LANGS_SPEC_DEFAULT = new Map(
 export const OPT_LANGS_SPEC_DEFAULT_UC = new Map(
   OPT_LANGS_FROM.map(([key]) => [key, key.toUpperCase()])
 );
+
+// 豆包支持 19 种语言码，这里只列 kiss-translator 语言表里互通的那部分；
+// 其余语言在用户选择时由 handleTranslate 统一报 "target lang not support"。
+const OPT_LANGS_SPEC_DOUBAO = new Map([
+  ["en", "en"],
+  ["zh-CN", "zh"],
+  ["zh-TW", "zh-Hant"],
+  ["ar", "ar"],
+  ["de", "de"],
+  ["es", "es"],
+  ["fr", "fr"],
+  ["id", "id"],
+  ["it", "it"],
+  ["ja", "ja"],
+  ["ko", "ko"],
+  ["ms", "ms"],
+  ["pt", "pt"],
+  ["ru", "ru"],
+  ["th", "th"],
+  ["vi", "vi"],
+]);
 export const OPT_LANGS_TO_SPEC = {
   [OPT_TRANS_BUILTINAI]: new Map([
     ...OPT_LANGS_SPEC_DEFAULT,
@@ -1138,6 +1169,8 @@ export const OPT_LANGS_TO_SPEC = {
     ["zh-TW", "zh"],
   ]),
   [OPT_TRANS_CUSTOMIZE]: OPT_LANGS_SPEC_NAME,
+  [OPT_TRANS_DOUBAO]: OPT_LANGS_SPEC_DOUBAO,
+  [OPT_TRANS_DOUBAO_VOLCENGINE]: OPT_LANGS_SPEC_DOUBAO,
 };
 
 export const OPT_LANGS_FROM_SPEC = {
@@ -1755,6 +1788,17 @@ const defaultApiOpts = {
     modelListUrl: "https://router.requesty.ai/v1/models",
     model: "openai/gpt-4o-mini",
     ...defaultAiApiOpts,
+  },
+  [OPT_TRANS_DOUBAO]: {
+    ...defaultApi,
+    // 豆包接口只支持流式（SSE），且需要按批请求，所以两个开关都必须默认打开。
+    useBatchFetch: true,
+    useStream: true,
+  },
+  [OPT_TRANS_DOUBAO_VOLCENGINE]: {
+    ...defaultApi,
+    useBatchFetch: true,
+    useStream: true,
   },
   [OPT_TRANS_CUSTOMIZE]: {
     ...defaultApi,
