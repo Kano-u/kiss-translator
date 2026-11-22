@@ -361,7 +361,7 @@ describe("requestStream in userscript", () => {
 
     expect(requestDetails.headers.cookie).toBe(DOUBAO_COOKIE);
     expect(requestDetails.cookie).toBe(DOUBAO_COOKIE);
-    expect(requestDetails.anonymous).toBe(false);
+    expect(requestDetails.anonymous).toBe(true);
 
     requestDetails.onprogress({ responseText: "data: one\n\n" });
     await expect(first).resolves.toEqual({ value: "one", done: false });
