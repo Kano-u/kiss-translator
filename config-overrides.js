@@ -301,7 +301,6 @@ const userscriptWebpack = (config, env) => {
 // @connect       localhost
 // @connect       127.0.0.1
 // @connect       doubao.com
-// @connect       10.26.26.2
 // @run-at        document-end
 // ==/UserScript==
 
