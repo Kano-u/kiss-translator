@@ -151,7 +151,7 @@ async function* fetchStreamGM(
     url: input,
     headers: cookieHeader ? { ...headers, cookie: cookieHeader } : headers,
     data: body,
-    anonymous: Boolean(cookieHeader) || credentials !== "include",
+    anonymous: credentials !== "include",
     timeout,
     ...(cookieHeader ? { cookie: cookieHeader } : {}),
   };
