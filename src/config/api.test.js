@@ -36,6 +36,10 @@ import {
   OPT_TRANS_YANDEX,
   OPT_TRANS_YANDEXFREE,
   OPT_TRANS_ZAI,
+  OPT_TRANS_DOUBAO,
+  OPT_TRANS_DOUBAO_VOLCENGINE,
+  fillDoubaoApiList,
+  defaultApiListWithDoubao,
 } from "./api";
 
 test("uses Microsoft as the fallback default API", () => {
@@ -628,5 +632,52 @@ describe("normalizeApiModelListUrls", () => {
     ];
 
     expect(normalizeApiModelListUrls(transApis)).toBe(transApis);
+  });
+
+  test("缺少豆包接口时按默认模板补上并启用", () => {
+    const transApis = [
+      { apiSlug: OPT_TRANS_MICROSOFT, apiType: OPT_TRANS_MICROSOFT },
+    ];
+
+    const nextApis = fillDoubaoApiList(transApis);
+
+    expect(nextApis).toHaveLength(3);
+    expect(nextApis[0]).toBe(transApis[0]);
+    expect(nextApis.map((api) => api.apiType)).toEqual([
+      OPT_TRANS_MICROSOFT,
+      OPT_TRANS_DOUBAO,
+      OPT_TRANS_DOUBAO_VOLCENGINE,
+    ]);
+    nextApis.slice(1).forEach((api) => {
+      expect(api.isDisabled).toBe(false);
+      expect(api.useStream).toBe(true);
+      expect(api.useBatchFetch).toBe(true);
+    });
+  });
+
+  test("已有豆包接口时保持原数组引用", () => {
+    const transApis = [
+      { apiSlug: OPT_TRANS_DOUBAO, apiType: OPT_TRANS_DOUBAO },
+      {
+        apiSlug: OPT_TRANS_DOUBAO_VOLCENGINE,
+        apiType: OPT_TRANS_DOUBAO_VOLCENGINE,
+        isDisabled: true,
+      },
+    ];
+
+    expect(fillDoubaoApiList(transApis)).toBe(transApis);
+  });
+
+  test("默认接口列表里的豆包接口默认启用", () => {
+    const apis = defaultApiListWithDoubao();
+
+    expect(apis).toHaveLength(DEFAULT_API_LIST.length);
+    expect(apis.slice(-2).map((api) => api.apiType)).toEqual([
+      OPT_TRANS_DOUBAO,
+      OPT_TRANS_DOUBAO_VOLCENGINE,
+    ]);
+    apis.slice(-2).forEach((api) => {
+      expect(api.isDisabled).toBe(false);
+    });
   });
 });

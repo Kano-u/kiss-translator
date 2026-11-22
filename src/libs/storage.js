@@ -22,6 +22,8 @@ import {
   CURRENT_SETTINGS_VERSION,
   DEFAULT_TRANBOX_SETTING,
   normalizeApiThinkingSettings,
+  fillDoubaoApiList,
+  defaultApiListWithDoubao,
   KV_SETTING_KEY,
   KV_RULES_KEY,
   KV_WORDS_KEY,
@@ -595,6 +597,28 @@ export const normalizeStoredSetting = (rawSetting) => {
 export const getSettingWithDefault = async () =>
   normalizeStoredSetting(await getSetting());
 export const setSetting = async (val) => setObj(STOKEY_SETTING, val);
+
+/**
+ * 保证存储里的设置含有豆包接口。
+ *
+ * 设置页只认识它自己那份构建里的接口，存储里缺豆包项时无法在页面上补加，所以在油猴脚本启动时写入。
+ * 已有豆包项时保持原样，尊重用户在设置页里的启用状态。
+ */
+export const ensureDoubaoApis = async () => {
+  try {
+    const setting = await getSetting();
+    const transApis = setting?.transApis;
+    const nextApis = transApis
+      ? fillDoubaoApiList(transApis)
+      : defaultApiListWithDoubao();
+    if (nextApis === transApis) {
+      return;
+    }
+    await setSetting({ ...(setting || DEFAULT_SETTING), transApis: nextApis });
+  } catch (err) {
+    kissLog("Failed to add Doubao APIs to settings:", err);
+  }
+};
 export const putSetting = async (obj) => {
   const cur = (await getSetting()) ?? {};
   await setSetting({ ...cur, ...obj });

@@ -7,6 +7,7 @@
 import browser from "webextension-polyfill";
 import { isExt, isGm } from "./client";
 import { isBg } from "./browser";
+import { resolveCookieHeader } from "./gm-cookie";
 import { PORT_STREAM_FETCH } from "../config";
 import { createSSEParser, createAsyncQueue } from "./stream";
 import {
@@ -30,7 +31,7 @@ import {
  */
 async function* fetchStreamGM(
   input,
-  { method = "GET", headers, body, timeout, signal } = {}
+  { method = "GET", headers, body, timeout, signal, credentials } = {}
 ) {
   const asyncQueue = createAsyncQueue();
   let parseSSE = createSSEParser();
@@ -41,6 +42,7 @@ async function* fetchStreamGM(
   let settled = false;
   let responseTextEncoding = "unknown";
   let pendingResponseText = "";
+  let bufferedHandle = null;
   const responseTextDecoder = new TextDecoder();
 
   const finish = () => {
@@ -140,13 +142,45 @@ async function* fetchStreamGM(
   };
 
   const gmRequest = window.KISS_GM?.xmlHttpRequest || GM.xmlHttpRequest;
-  const requestHandle = gmRequest({
+  // 引擎不带跨域 Cookie 时靠显式 Cookie 头补上；引擎不支持流式读取时整段取回。
+  const cookieHeader =
+    credentials === "include" ? await resolveCookieHeader(input) : "";
+  const requestOptions = {
     method,
     url: input,
-    headers,
+    headers: cookieHeader ? { ...headers, cookie: cookieHeader } : headers,
     data: body,
-    anonymous: true,
+    anonymous: credentials !== "include",
     timeout,
+    ...(cookieHeader ? { cookie: cookieHeader } : {}),
+  };
+  const requestBuffered = () => {
+    parseSSE = createSSEParser();
+    pendingResponseText = "";
+    lastResponseTextLength = 0;
+    bufferedHandle = gmRequest({
+      ...requestOptions,
+      responseType: "text",
+      onprogress: (event) => pushResponseTextDelta(event),
+      onload: (event) => {
+        pushResponseTextDelta(event, true);
+        if (pushedChunk) {
+          finish();
+          return;
+        }
+        fail(
+          readerFallbackError ||
+            new Error("GM stream response is not readable.")
+        );
+      },
+      onerror: (e) => fail(e),
+      onabort: () =>
+        fail(new DOMException("The operation was aborted.", "AbortError")),
+      ontimeout: () => fail(new Error("GM stream request timeout")),
+    });
+  };
+  const requestHandle = gmRequest({
+    ...requestOptions,
     responseType: "stream",
     onloadstart: async ({ response } = {}) => {
       if (!response?.getReader) {
@@ -190,14 +224,11 @@ async function* fetchStreamGM(
       if (readerStarted || settled) return;
 
       pushResponseTextDelta(event, true);
-      if (!pushedChunk) {
-        fail(
-          readerFallbackError ||
-            new Error("GM stream response is not readable.")
-        );
+      if (pushedChunk) {
+        finish();
         return;
       }
-      finish();
+      requestBuffered();
     },
     onerror: (e) => fail(e),
     onabort: () =>
@@ -205,7 +236,10 @@ async function* fetchStreamGM(
     ontimeout: () => fail(new Error("GM stream request timeout")),
   });
 
-  const abortBySignal = () => requestHandle?.abort?.();
+  const abortBySignal = () => {
+    requestHandle?.abort?.();
+    bufferedHandle?.abort?.();
+  };
   if (signal?.aborted) abortBySignal();
   signal?.addEventListener?.("abort", abortBySignal, { once: true });
 
@@ -214,6 +248,7 @@ async function* fetchStreamGM(
   } finally {
     signal?.removeEventListener?.("abort", abortBySignal);
     requestHandle?.abort?.();
+    bufferedHandle?.abort?.();
   }
 }
 

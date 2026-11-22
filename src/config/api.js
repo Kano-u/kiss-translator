@@ -1826,6 +1826,36 @@ export const DEFAULT_API_LIST = OPT_ALL_TRANS_TYPES.map((apiType) =>
   })
 );
 
+const DOUBAO_API_TYPES = [OPT_TRANS_DOUBAO, OPT_TRANS_DOUBAO_VOLCENGINE];
+
+/** 豆包接口的内置配置，默认启用。 */
+const defaultDoubaoApis = () =>
+  DEFAULT_API_LIST.filter((api) => DOUBAO_API_TYPES.includes(api.apiType)).map(
+    (api) => ({ ...api, isDisabled: false })
+  );
+
+/**
+ * 补齐设置里缺失的豆包接口。
+ *
+ * 存储在浏览器里的接口列表来自旧版本或上游设置页时会缺少豆包项，这里按内置模板补上，
+ * 使豆包接口无需在设置页里手动添加即可使用。
+ *
+ * @param {object[]} transApis 设置里的接口列表
+ * @returns {object[]} 补齐后的接口列表；无需补齐时返回原数组引用
+ */
+export const fillDoubaoApiList = (transApis = []) => {
+  const missing = defaultDoubaoApis().filter(
+    (api) => !transApis.some((item) => item.apiType === api.apiType)
+  );
+  return missing.length ? [...transApis, ...missing] : transApis;
+};
+
+/** 内置接口列表，其中豆包接口默认启用。 */
+export const defaultApiListWithDoubao = () => [
+  ...DEFAULT_API_LIST.filter((api) => !DOUBAO_API_TYPES.includes(api.apiType)),
+  ...defaultDoubaoApis(),
+];
+
 /**
  * 为单个翻译接口补齐模型列表 URL。
  *

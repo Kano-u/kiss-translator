@@ -151,6 +151,28 @@ describe("fetchPatcher", () => {
     expect(response.headers.get("x-test")).toBe("yes");
   });
 
+  test("keeps cookies when credentials is include", async () => {
+    const { fetchPatcher: gmFetchPatcher } = loadRequestWithClient({
+      isExt: false,
+      isGm: true,
+    });
+    let requestDetails;
+    window.KISS_GM = {
+      fetch: jest.fn(),
+      xmlHttpRequest: jest.fn((details) => {
+        requestDetails = details;
+        return { abort: jest.fn() };
+      }),
+    };
+
+    gmFetchPatcher("https://www.doubao.com/api", {
+      credentials: "include",
+    });
+    await waitFor(() => window.KISS_GM.xmlHttpRequest.mock.calls.length === 1);
+
+    expect(requestDetails.anonymous).toBe(false);
+  });
+
   test("aborts KISS_GM xmlHttpRequest when external signal aborts", async () => {
     const { fetchPatcher: gmFetchPatcher } = loadRequestWithClient({
       isExt: false,

@@ -242,6 +242,8 @@ describe("requestStream in userscript", () => {
       response: { getReader: () => reader },
     });
     requestDetails.onload({});
+    // 引擎不支持流式读取时会退化成一次性请求，这次同样没有文本 → 仍报 Xray 错误
+    requestDetails.onload({});
 
     await expect(first).rejects.toThrow(
       "Accessing TypedArray data over Xrays is forbidden"
@@ -330,7 +332,39 @@ describe("requestStream in userscript", () => {
 
     requestDetails.onloadstart({});
     requestDetails.onload({});
+    // 退化成一次性请求后仍拿不到文本，才报错
+    requestDetails.onload({});
 
     await expect(first).rejects.toThrow("GM stream response is not readable.");
+  });
+  test("falls back to a buffered request when the engine cannot stream", async () => {
+    const iterator = requestStream("https://example.test/stream", {});
+    const first = iterator.next();
+    await waitForRequestDetails();
+
+    requestDetails.onloadstart({});
+    requestDetails.onload({});
+
+    expect(requestDetails.responseType).toBe("text");
+    requestDetails.onload({ responseText: "data: one\n\n" });
+
+    await expect(first).resolves.toEqual({ value: "one", done: false });
+  });
+
+  test("sends the stored cookie for include-credential requests", async () => {
+    global.GM.getValue = jest.fn(() => Promise.resolve("sessionid=abc"));
+    const iterator = requestStream("https://example.test/stream", {
+      credentials: "include",
+    });
+    const first = iterator.next();
+    await waitForRequestDetails();
+
+    expect(requestDetails.headers.cookie).toBe("sessionid=abc");
+    expect(requestDetails.cookie).toBe("sessionid=abc");
+    expect(requestDetails.anonymous).toBe(false);
+
+    requestDetails.onprogress({ responseText: "data: one\n\n" });
+    await expect(first).resolves.toEqual({ value: "one", done: false });
+    await iterator.return();
   });
 });

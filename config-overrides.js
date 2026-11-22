@@ -117,6 +117,8 @@ const userscriptWebpack = (config, env) => {
 // @grant         GM.info
 // @grant         GM_info
 // @grant         unsafeWindow
+// @grant         GM.cookie
+// @grant         GM_cookie
 // @connect       translate.googleapis.com
 // @connect       translate-pa.googleapis.com
 // @connect       translation.googleapis.com
@@ -166,6 +168,8 @@ const userscriptWebpack = (config, env) => {
 // @connect       router.requesty.ai
 // @connect       localhost
 // @connect       127.0.0.1
+// @connect       doubao.com
+// @connect       10.26.26.2
 // @run-at        document-end
 // ==/UserScript==
 

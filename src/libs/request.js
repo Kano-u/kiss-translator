@@ -123,11 +123,12 @@ const createGMResponse = ({
  * @param {*} [init.body] 请求体。
  * @param {number} [init.timeout] 超时时间，单位毫秒。
  * @param {AbortSignal} [init.signal] 外部取消信号。
+ * @param {string} [init.credentials] 请求凭据，设为 "include" 时携带 Cookie。
  * @returns {Promise<Object>} 包含 body、headers、status、statusText 的响应对象。
  */
 export const fetchGM = async (
   input,
-  { method = "GET", headers, body, timeout, signal } = {}
+  { method = "GET", headers, body, timeout, signal, credentials } = {}
 ) =>
   new Promise((resolve, reject) => {
     let requestHandle = null;
@@ -160,7 +161,7 @@ export const fetchGM = async (
       url: input,
       headers,
       data: body,
-      anonymous: true,
+      anonymous: credentials !== "include",
       timeout,
       onload(responseEvent) {
         finish(resolve, createGMResponse(responseEvent || this));
@@ -177,7 +178,7 @@ export const fetchGM = async (
 
 const fetchKissGM = async (
   input,
-  { method = "GET", headers, body, timeout, signal } = {}
+  { method = "GET", headers, body, timeout, signal, credentials } = {}
 ) =>
   new Promise((resolve, reject) => {
     let requestHandle = null;
@@ -210,7 +211,7 @@ const fetchKissGM = async (
       url: input,
       headers,
       data: body,
-      anonymous: true,
+      anonymous: credentials !== "include",
       timeout,
       onload: (responseEvent) =>
         finish(resolve, createGMResponse(responseEvent)),
