@@ -7,6 +7,7 @@ import Settings, {
   ExtCommands,
 } from "./Setting";
 import UploadButton from "./UploadButton";
+import DownloadButton from "./DownloadButton";
 import { OPT_TRANS_GEMINI, SETTINGS_VERSION_V1 } from "../../config";
 import { browser } from "../../libs/browser";
 import { useAlert } from "../../hooks/Alert";
@@ -58,12 +59,16 @@ jest.mock("./ShortcutInput", () => () => null);
 jest.mock("../../hooks/Fab", () => ({ useFab: jest.fn() }));
 jest.mock("../../libs/msg", () => ({ sendBgMsg: jest.fn() }));
 jest.mock("../../libs/cache", () => ({ tryClearCaches: jest.fn() }));
-jest.mock("../../libs/log", () => ({
-  kissLog: jest.fn(),
-  LogLevel: { INFO: { value: 3 } },
-}));
+jest.mock("../../libs/log", () =>
+  jest.requireActual("../../testUtils/scopedLogMock").withScopedLogMock(
+    (() => ({
+      kissLog: jest.fn(),
+      LogLevel: { INFO: { value: 3 } },
+    }))()
+  )
+);
 jest.mock("./UploadButton", () => jest.fn(() => null));
-jest.mock("./DownloadButton", () => () => null);
+jest.mock("./DownloadButton", () => jest.fn(() => null));
 jest.mock("../../hooks/ValidationInput", () => () => null);
 jest.mock("./OverviewHero", () => () => null);
 
@@ -112,6 +117,54 @@ async function renderSettings() {
 }
 
 describe("Settings overview layout", () => {
+  test("legacy native detector instances are projected without enabling disabled entries", async () => {
+    browser.commands.getAll.mockResolvedValue([]);
+    useAlert.mockReturnValue(alert);
+    useSetting.mockReturnValue({
+      setting: {
+        uiLang: "zh",
+        logLevel: 3,
+        clearCache: false,
+        langDetector: "legacy-google",
+        transApis: [
+          {
+            apiSlug: "legacy-google",
+            apiType: "Google",
+            apiName: "Legacy detector",
+          },
+          {
+            apiSlug: "disabled-google",
+            apiType: "Google",
+            apiName: "Disabled detector",
+            isDisabled: true,
+          },
+        ],
+      },
+      updateSetting: jest.fn(),
+    });
+    useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
+    const { container, root } = await renderSettings();
+    try {
+      expect(container.textContent).toContain("Legacy detector");
+      const field = [...container.querySelectorAll("input")]
+        .find((input) => input.value === "legacy-google")
+        .closest(".MuiFormControl-root");
+      act(() =>
+        field
+          .querySelector('[role="combobox"]')
+          .dispatchEvent(
+            new MouseEvent("mousedown", { bubbles: true, button: 0 })
+          )
+      );
+      expect(
+        [...document.querySelectorAll('[role="option"]')].map(
+          (option) => option.textContent
+        )
+      ).not.toContain("Disabled detector");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
   test("keeps the list-style grid free of spacing gutters", async () => {
     browser.commands.getAll.mockResolvedValue([]);
     useAlert.mockReturnValue({ info: jest.fn(), success: jest.fn() });
@@ -185,7 +238,8 @@ describe("Settings backup import", () => {
       setting: { version: 3, uiLang: "zh", logLevel: 3, clearCache: false },
       updateSetting,
     });
-    useFab.mockReturnValue({ fab: {}, updateFab: jest.fn() });
+    const updateFab = jest.fn();
+    useFab.mockReturnValue({ fab: {}, updateFab });
     UploadButton.mockClear();
     const imported = {
       darkMode: true,
@@ -212,6 +266,47 @@ describe("Settings backup import", () => {
         ...imported,
         version: SETTINGS_VERSION_V1,
       });
+      expect(updateFab).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  test("round-trips floating button preferences through export and import", async () => {
+    browser.commands.getAll.mockResolvedValue([]);
+    useAlert.mockReturnValue(alert);
+    const setting = {
+      version: 3,
+      uiLang: "en",
+      logLevel: 3,
+      clearCache: false,
+    };
+    const fab = {
+      isHide: true,
+      halfHide: false,
+      opacity: 0.5,
+      size: 40,
+      fabClickAction: 1,
+      hideExceptionList: "example.com",
+    };
+    const updateSetting = jest.fn();
+    const updateFab = jest.fn();
+    useSetting.mockReturnValue({ setting, updateSetting });
+    useFab.mockReturnValue({ fab, updateFab });
+    UploadButton.mockClear();
+    DownloadButton.mockClear();
+    const { root } = await renderSettings();
+
+    try {
+      const { handleData } = DownloadButton.mock.calls.at(-1)[0];
+      const exported = handleData();
+      expect(JSON.parse(exported)).toEqual({ ...setting, fab });
+
+      const { handleImport } = UploadButton.mock.calls.at(-1)[0];
+      await handleImport(exported);
+
+      expect(updateSetting).toHaveBeenCalledWith(setting);
+      expect(updateFab).toHaveBeenCalledWith(fab);
     } finally {
       act(() => root.unmount());
     }

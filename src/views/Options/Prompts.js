@@ -43,7 +43,9 @@ import {
   PROMPT_CATEGORY_BATCH_SYSTEM,
   PROMPT_CATEGORY_DICTIONARY,
   PROMPT_CATEGORY_SUBTITLE,
+  PROMPT_CATEGORY_SUMMARY,
   PROMPT_CATEGORY_USER,
+  PROMPT_CATEGORY_VLM,
   PROMPT_TEMPLATE_CATEGORIES,
   getPromptCategoryDisplayName,
   getPromptDisplayName,
@@ -75,7 +77,9 @@ const TRANSLATION_PROMPT_PLACEHOLDERS = [
 const hasUserPromptField = ({ category }) =>
   category === PROMPT_CATEGORY_USER ||
   category === PROMPT_CATEGORY_DICTIONARY ||
-  category === PROMPT_CATEGORY_BATCH_SYSTEM;
+  category === PROMPT_CATEGORY_SUMMARY ||
+  category === PROMPT_CATEGORY_BATCH_SYSTEM ||
+  category === PROMPT_CATEGORY_VLM;
 
 const BATCH_TRANSLATION_PROMPT_PLACEHOLDERS = [
   INPUT_PLACE_SEGMENTS,
@@ -113,9 +117,18 @@ const DICTIONARY_PROMPT_PLACEHOLDERS = [
   INPUT_PLACE_DESCRIPTION,
   INPUT_PLACE_SUMMARY,
   INPUT_PLACE_CONTEXT,
+  INPUT_PLACE_GLOSSARY,
 ];
 
 function getPromptPlaceholders(category) {
+  if (category === PROMPT_CATEGORY_SUMMARY) {
+    return [
+      INPUT_PLACE_TITLE,
+      INPUT_PLACE_DESCRIPTION,
+      "{{transcript}}",
+      INPUT_PLACE_TO,
+    ];
+  }
   if (category === PROMPT_CATEGORY_SUBTITLE) {
     return SUBTITLE_PROMPT_PLACEHOLDERS;
   }
@@ -132,6 +145,8 @@ function getPromptPlaceholders(category) {
     return TRANSLATION_PROMPT_PLACEHOLDERS;
   }
 
+  if (category === PROMPT_CATEGORY_VLM)
+    return [INPUT_PLACE_FROM, INPUT_PLACE_TO, INPUT_PLACE_GLOSSARY];
   return [];
 }
 
@@ -341,57 +356,78 @@ function PromptFields({
         disabled={isPreset}
       />
 
-      <Stack spacing={1}>
-        <CodeField
-          className="kt-resizable-text-field"
+      {formData.category === PROMPT_CATEGORY_VLM && (
+        <TextField
+          select
           size="small"
-          label={i18n("system_prompt", "系统提示词")}
-          name="systemPrompt"
-          value={formData.systemPrompt}
-          onChange={handleChange}
-          inputRef={systemPromptRef}
-          minRows={3}
-          maxRows={14}
+          label={i18n("image_result_protocol", "图片结果协议")}
+          value={formData.protocol || ""}
           disabled={isPreset}
-          InputProps={{
-            ...systemHeightLock.rootProps,
-            endAdornment:
-              formData.systemPrompt.trim() ||
-              systemHeightLock.lockedHeight != null ? (
-                <TextareaResizeGrip
-                  target={systemHeightLock.textareaRef}
-                  onResize={systemHeightLock.applyHeight}
-                  value={systemHeightLock.lockedHeight}
-                  label={i18n("field_resize_height")}
-                  variant={gripStyle}
-                  onRelease={systemHeightLock.releaseHeight}
-                  unlockHint={i18n("field_resize_unlock_hint")}
-                />
-              ) : null,
-          }}
-          inputProps={{
-            className: "kt-resizable-textarea",
+          onChange={(e) =>
+            setFormData((prev) => ({ ...prev, protocol: e.target.value }))
+          }
+        >
+          <MenuItem value="">
+            {i18n("image_protocol_original", "原文文本（兼容）")}
+          </MenuItem>
+          <MenuItem value="image-json">
+            {i18n("image_protocol_json", "结构化图片结果（JSON）")}
+          </MenuItem>
+        </TextField>
+      )}
+      {formData.category !== PROMPT_CATEGORY_VLM && (
+        <Stack spacing={1}>
+          <CodeField
+            className="kt-resizable-text-field"
+            size="small"
+            label={i18n("system_prompt", "系统提示词")}
+            name="systemPrompt"
+            value={formData.systemPrompt}
+            onChange={handleChange}
+            inputRef={systemPromptRef}
+            minRows={3}
+            maxRows={14}
+            disabled={isPreset}
+            InputProps={{
+              ...systemHeightLock.rootProps,
+              endAdornment:
+                formData.systemPrompt.trim() ||
+                systemHeightLock.lockedHeight != null ? (
+                  <TextareaResizeGrip
+                    target={systemHeightLock.textareaRef}
+                    onResize={systemHeightLock.applyHeight}
+                    value={systemHeightLock.lockedHeight}
+                    label={i18n("field_resize_height")}
+                    variant={gripStyle}
+                    onRelease={systemHeightLock.releaseHeight}
+                    unlockHint={i18n("field_resize_unlock_hint")}
+                  />
+                ) : null,
+            }}
+            inputProps={{
+              className: "kt-resizable-textarea",
               style: { resize: gripStyle === "hidden" ? "vertical" : "none" },
-          }}
-          sx={{
-            "& .MuiInputBase-root": {
-              overflow: "visible",
-            },
-          }}
-        />
-        {!isPreset && (
-          <PromptPlaceholderButtons
-            category={formData.category}
-            onInsert={(placeholder) =>
-              handleInsertPlaceholder(
-                "systemPrompt",
-                systemPromptRef,
-                placeholder
-              )
-            }
+            }}
+            sx={{
+              "& .MuiInputBase-root": {
+                overflow: "visible",
+              },
+            }}
           />
-        )}
-      </Stack>
+          {!isPreset && (
+            <PromptPlaceholderButtons
+              category={formData.category}
+              onInsert={(placeholder) =>
+                handleInsertPlaceholder(
+                  "systemPrompt",
+                  systemPromptRef,
+                  placeholder
+                )
+              }
+            />
+          )}
+        </Stack>
+      )}
 
       {showUserPrompt && (
         <Stack spacing={1}>

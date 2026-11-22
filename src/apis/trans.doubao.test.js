@@ -19,7 +19,11 @@ const { TextDecoder, TextEncoder } = require("util");
 global.TextEncoder = global.TextEncoder || TextEncoder;
 global.TextDecoder = global.TextDecoder || TextDecoder;
 
-import { doubaoStreamDelta, genDoubao, parseDoubaoRes } from "./doubao";
+import {
+  doubaoStreamDelta,
+  genDoubao,
+  parseDoubaoRes,
+} from "../builtin-plugins/doubao";
 import { handleTranslate } from "./trans";
 import {
   DEFAULT_API_LIST,
@@ -127,13 +131,13 @@ describe("豆包翻译接口", () => {
     expect(langMap.get("tr")).toBeUndefined();
   });
 
-  test("豆包默认开启聚合与流式，且默认不启用", () => {
+  test("豆包默认开启聚合与流式，并默认启用", () => {
     expect(
       DEFAULT_API_LIST.find((api) => api.apiType === OPT_TRANS_DOUBAO)
     ).toMatchObject({
       useBatchFetch: true,
       useStream: true,
-      isDisabled: true,
+      isDisabled: false,
     });
   });
 

@@ -1,14 +1,3 @@
-jest.mock(
-  "./shadowDomManager",
-  () =>
-    class {
-      show = jest.fn();
-      destroy = jest.fn();
-    }
-);
-jest.mock("../components/TouchTranslateControl", () => ({
-  TouchTranslateStatus: () => null,
-}));
 const mockTranslatorInstances = [];
 const mockTranslatorArgs = [];
 const mockTransboxInstances = [];
@@ -16,6 +5,7 @@ const mockTransboxArgs = [];
 const mockInputTranslatorInstances = [];
 const mockPopupInstances = [];
 const mockFabInstances = [];
+const mockImageTranslateInstances = [];
 const mockPopupDocumentIdentity = jest.fn();
 const activeManagers = [];
 
@@ -31,6 +21,8 @@ jest.mock("./ruleEditorManager", () => ({
 }));
 
 jest.mock("../config", () => ({
+  GLOBAL_KEY: "*",
+  OPT_STYLE_ALL: ["style_none"],
   EVENT_KISS_INNER: "kiss-inner",
   EVENT_KISS_TRANSLATOR: "kiss-translator",
   MSG_HOVERNODE_TOGGLE: "hovernode-toggle",
@@ -87,14 +79,23 @@ jest.mock("./translator", () => ({
       stop: jest.fn(function stop() {
         this.rule.transOpen = "false";
       }),
-      setTouchMode: jest.fn((mode) => mode),
+      setTouchMode: jest.fn(function (mode, direction) {
+        if (direction)
+          this.setting.mouseHoverSetting = {
+            ...this.setting.mouseHoverSetting,
+            touchDirection: direction,
+          };
+        return mode;
+      }),
       rescan: jest.fn(),
       toggle: jest.fn(),
       enable: jest.fn(),
       disable: jest.fn(),
       toggleTransOnly: jest.fn(),
       toggleStyle: jest.fn(),
-      updateRule: jest.fn(),
+      updateRule: jest.fn(function updateRule(patch) {
+        this.rule = { ...this.rule, ...patch };
+      }),
       updateApiSettings: jest.fn(function updateApiSettings(transApis) {
         this.setting = { ...this.setting, transApis };
       }),
@@ -131,6 +132,7 @@ jest.mock("./tranbox", () => ({
       toggle: jest.fn(() => {
         enabled = !enabled;
       }),
+      update: jest.fn(),
     };
     mockTransboxInstances.push(instance);
     return instance;
@@ -166,8 +168,23 @@ jest.mock("./fabManager", () => ({
   FabManager: jest.fn().mockImplementation(() => {
     const instance = {
       destroy: jest.fn(),
+      suspend: jest.fn(),
+      resume: jest.fn(),
     };
     mockFabInstances.push(instance);
+    return instance;
+  }),
+}));
+
+jest.mock("./imageTranslate/imageTranslateManager", () => ({
+  ImageTranslateManager: jest.fn().mockImplementation(() => {
+    const instance = {
+      destroy: jest.fn(),
+      updateSetting: jest.fn(),
+      updateRule: jest.fn(),
+      startScreenshot: jest.fn(),
+    };
+    mockImageTranslateInstances.push(instance);
     return instance;
   }),
 }));
@@ -182,14 +199,19 @@ jest.mock("./touch", () => ({
 
 jest.mock("./iframe", () => ({
   sendIframeMsg: jest.fn(),
+  sendTopMsg: jest.fn(),
 }));
 
-jest.mock("./log", () => ({
-  logger: {
-    debug: jest.fn(),
-    info: jest.fn(),
-  },
-}));
+jest.mock("./log", () =>
+  jest.requireActual("../testUtils/scopedLogMock").withScopedLogMock(
+    (() => ({
+      logger: {
+        debug: jest.fn(),
+        info: jest.fn(),
+      },
+    }))()
+  )
+);
 
 const { browser } = require("./browser");
 const { Translator } = require("./translator");
@@ -197,10 +219,16 @@ const { TransboxManager } = require("./tranbox");
 const { InputTranslator } = require("./inputTranslate");
 const { PopupManager } = require("./popupManager");
 const { FabManager } = require("./fabManager");
-const { sendIframeMsg } = require("./iframe");
+const {
+  ImageTranslateManager,
+} = require("./imageTranslate/imageTranslateManager");
+const { sendIframeMsg, sendTopMsg } = require("./iframe");
+const { shortcutRegister } = require("./shortcut");
 const TranslatorManager = require("./translatorManager").default;
 
 function setupMockConstructors() {
+  // Userscript frames register shortcuts and call the returned cleanup on stop.
+  shortcutRegister.mockImplementation(() => jest.fn());
   Translator.mockImplementation((args) => {
     mockTranslatorArgs.push(args);
     const instance = {
@@ -209,14 +237,23 @@ function setupMockConstructors() {
       stop: jest.fn(function stop() {
         this.rule.transOpen = "false";
       }),
-      setTouchMode: jest.fn((mode) => mode),
+      setTouchMode: jest.fn(function (mode, direction) {
+        if (direction)
+          this.setting.mouseHoverSetting = {
+            ...this.setting.mouseHoverSetting,
+            touchDirection: direction,
+          };
+        return mode;
+      }),
       rescan: jest.fn(),
       toggle: jest.fn(),
       enable: jest.fn(),
       disable: jest.fn(),
       toggleTransOnly: jest.fn(),
       toggleStyle: jest.fn(),
-      updateRule: jest.fn(),
+      updateRule: jest.fn(function updateRule(patch) {
+        this.rule = { ...this.rule, ...patch };
+      }),
       updateApiSettings: jest.fn(function updateApiSettings(transApis) {
         this.setting = { ...this.setting, transApis };
       }),
@@ -251,6 +288,7 @@ function setupMockConstructors() {
       toggle: jest.fn(() => {
         enabled = !enabled;
       }),
+      update: jest.fn(),
     };
     mockTransboxInstances.push(instance);
     return instance;
@@ -280,8 +318,21 @@ function setupMockConstructors() {
   FabManager.mockImplementation(() => {
     const instance = {
       destroy: jest.fn(),
+      suspend: jest.fn(),
+      resume: jest.fn(),
     };
     mockFabInstances.push(instance);
+    return instance;
+  });
+
+  ImageTranslateManager.mockImplementation(() => {
+    const instance = {
+      destroy: jest.fn(),
+      updateSetting: jest.fn(),
+      updateRule: jest.fn(),
+      startScreenshot: jest.fn(),
+    };
+    mockImageTranslateInstances.push(instance);
     return instance;
   });
 }
@@ -289,6 +340,7 @@ function setupMockConstructors() {
 function createManager({
   rule = { transOpen: "true" },
   setting = {},
+  fabConfig = { isHide: false },
   isUserscript = false,
   isIframe = false,
   transboxOnly = false,
@@ -304,7 +356,7 @@ function createManager({
       ...setting,
     },
     rule,
-    fabConfig: { isHide: false },
+    fabConfig,
     favWords: [],
     isIframe,
     isUserscript,
@@ -376,6 +428,7 @@ describe("TranslatorManager SPA lifecycle", () => {
     mockInputTranslatorInstances.length = 0;
     mockPopupInstances.length = 0;
     mockFabInstances.length = 0;
+    mockImageTranslateInstances.length = 0;
     activeManagers.length = 0;
     setupMockConstructors();
   });
@@ -402,7 +455,213 @@ describe("TranslatorManager SPA lifecycle", () => {
     expect(browser.runtime.onMessage.addListener).toHaveBeenCalledTimes(1);
   });
 
-  test("touch mode is document-local and survives runtime recreation", () => {
+  test("coordinates screenshot FAB suspension and closes the image session before destroying the FAB", () => {
+    const manager = createManager();
+    manager.start();
+    const { onScreenshotSessionChange } =
+      ImageTranslateManager.mock.calls[0][0];
+    onScreenshotSessionChange(true);
+    expect(mockFabInstances[0].suspend).toHaveBeenCalledTimes(1);
+    onScreenshotSessionChange(false);
+    expect(mockFabInstances[0].resume).toHaveBeenCalledTimes(1);
+    manager.stop();
+    expect(
+      mockImageTranslateInstances[0].destroy.mock.invocationCallOrder[0]
+    ).toBeLessThan(mockFabInstances[0].destroy.mock.invocationCallOrder[0]);
+  });
+
+  test.each([false, true])(
+    "preserves a confirmed FAB page preference after replacing the body (initial hide: %s)",
+    async (isHide) => {
+      const fabConfig = { isHide, hideExceptionList: "*", size: 72 };
+      const manager = createManager({ fabConfig });
+      manager.start();
+      const { onVisibilityChange } = FabManager.mock.calls[0][0];
+      onVisibilityChange(!isHide);
+
+      replaceBody();
+      await flushMutationObserver();
+      jest.runOnlyPendingTimers();
+
+      expect(FabManager).toHaveBeenCalledTimes(2);
+      expect(FabManager.mock.calls[1][0].fabConfig).toEqual({
+        ...fabConfig,
+        isHide: !isHide,
+      });
+      expect(fabConfig.isHide).toBe(isHide);
+    }
+  );
+
+  describe("saved touch settings", () => {
+    let originalPointer, originalTouchPoints;
+    beforeEach(() => {
+      originalPointer = window.PointerEvent;
+      originalTouchPoints = Object.getOwnPropertyDescriptor(
+        navigator,
+        "maxTouchPoints"
+      );
+      window.PointerEvent = MouseEvent;
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        value: 2,
+      });
+    });
+    afterEach(() => {
+      window.PointerEvent = originalPointer;
+      if (originalTouchPoints) {
+        Object.defineProperty(navigator, "maxTouchPoints", originalTouchPoints);
+      } else {
+        delete navigator.maxTouchPoints;
+      }
+    });
+
+    test.each([
+      ["off", "left", false],
+      ["tap", "right", false],
+      ["swipe", "left", false],
+      ["swipe", "right", true],
+      [undefined, undefined, false],
+      ["invalid", "right", false],
+    ])("initializes %s / %s in iframe=%s", (mode, direction, isIframe) => {
+      const manager = createManager({
+        isIframe,
+        setting: {
+          mouseHoverSetting: { touchMode: mode, touchDirection: direction },
+        },
+      });
+      manager.start();
+      expect(mockTranslatorInstances[0].setTouchMode).toHaveBeenCalledWith(
+        ["tap", "swipe"].includes(mode) ? mode : "off"
+      );
+      expect(
+        sendRuntimeMessage({ action: "touch-state" }).touchTranslate.direction
+      ).toBe(direction || "right");
+    });
+
+    test.each(["page", "extension"])(
+      "closing from %s stops saved touch mode in child frames",
+      (source) => {
+        const manager = createManager({
+          setting: { mouseHoverSetting: { touchMode: "tap" } },
+        });
+        manager.start();
+        const child = createManager({
+          isIframe: true,
+          setting: { mouseHoverSetting: { touchMode: "swipe" } },
+        });
+        child.start();
+        expect(mockTranslatorInstances[1].setTouchMode).toHaveBeenCalledWith(
+          "swipe"
+        );
+        const command = { action: "touch-mode-set", args: { mode: "off" } };
+        if (source === "page") {
+          PopupManager.mock.calls[0][0].processActions(command);
+        } else {
+          sendRuntimeMessage(command);
+        }
+        expect(
+          mockTranslatorInstances[0].setTouchMode
+        ).toHaveBeenLastCalledWith("off");
+        expect(sendIframeMsg).toHaveBeenCalledWith(
+          command.action,
+          command.args
+        );
+
+        // Deliver the parent message to the child, as sendIframeMsg does.
+        sendIframeMsg.mockClear();
+        window.dispatchEvent(new MessageEvent("message", { data: command }));
+        expect(
+          mockTranslatorInstances[1].setTouchMode
+        ).toHaveBeenLastCalledWith("off");
+        // Nested frames must receive off as well.
+        expect(sendIframeMsg).toHaveBeenCalledWith(
+          command.action,
+          command.args
+        );
+      }
+    );
+
+    test("leaves saved touch settings intact on a mouse-only PC", () => {
+      Object.defineProperty(navigator, "maxTouchPoints", { value: 0 });
+      const manager = createManager({
+        setting: {
+          mouseHoverSetting: { touchMode: "swipe", touchDirection: "left" },
+        },
+      });
+      manager.start();
+      expect(mockTranslatorInstances[0].setTouchMode).toHaveBeenCalledWith(
+        "off"
+      );
+      expect(mockTranslatorArgs[0].setting.mouseHoverSetting).toEqual({
+        touchMode: "swipe",
+        touchDirection: "left",
+      });
+    });
+
+    test("uses new saved settings on a fresh page, retaining current state on SPA rebuild", () => {
+      const transApis = [{ apiSlug: "selected" }];
+      const manager = createManager({
+        setting: {
+          transApis,
+          mouseHoverSetting: { touchMode: "tap", touchDirection: "right" },
+        },
+      });
+      manager.start();
+      sendSettingChange({
+        transApis,
+        mouseHoverSetting: { touchMode: "swipe", touchDirection: "left" },
+      });
+      expect(
+        sendRuntimeMessage({ action: "touch-state" }).touchTranslate
+      ).toMatchObject({ mode: "tap", direction: "right" });
+      sendRuntimeMessage({ action: "touch-mode-set", args: { mode: "off" } });
+      manager.restart();
+      expect(
+        sendRuntimeMessage({ action: "touch-state" }).touchTranslate
+      ).toMatchObject({ mode: "off", direction: "right" });
+      manager.stop();
+      const next = createManager({
+        setting: {
+          transApis,
+          mouseHoverSetting: { touchMode: "swipe", touchDirection: "left" },
+        },
+      });
+      next.start();
+      const response = jest.fn();
+      browser.runtime.onMessage.addListener.mock.calls.at(-1)[0](
+        { action: "touch-state" },
+        {},
+        response
+      );
+      expect(response.mock.calls[0][0].touchTranslate).toMatchObject({
+        mode: "swipe",
+        direction: "left",
+      });
+    });
+  });
+
+  test("explicit swipe direction survives runtime recreation and rejects invalid directions", () => {
+    const manager = createManager();
+    manager.start();
+    expect(
+      sendRuntimeMessage({
+        action: "touch-mode-set",
+        args: { mode: "swipe", direction: "left" },
+      }).touchTranslate
+    ).toMatchObject({ mode: "swipe", direction: "left" });
+    manager.restart();
+    expect(
+      sendRuntimeMessage({ action: "touch-state" }).touchTranslate
+    ).toMatchObject({ mode: "swipe", direction: "left" });
+    expect(
+      sendRuntimeMessage({
+        action: "touch-mode-set",
+        args: { mode: "swipe", direction: "invalid" },
+      }).touchTranslate.direction
+    ).toBe("left");
+  });
+
+  test("explicit touch mode changes survive runtime recreation", () => {
     const manager = createManager();
     manager.start();
     expect(
@@ -478,7 +737,9 @@ describe("TranslatorManager SPA lifecycle", () => {
         .touchTranslate.mode
     ).toBe("off");
     expect(mockTranslatorInstances[0].setTouchMode).toHaveBeenCalledWith("off");
-    expect(sendIframeMsg).not.toHaveBeenCalled();
+    expect(sendIframeMsg).toHaveBeenCalledWith("touch-mode-set", {
+      mode: "off",
+    });
   });
 
   test("does not restart after stop", async () => {
@@ -1312,6 +1573,93 @@ describe("TranslatorManager SPA lifecycle", () => {
     expect(sendIframeMsg).not.toHaveBeenCalled();
   });
 
+  describe("userscript shortcuts", () => {
+    const shortcuts = {
+      translate: ["AltLeft", "KeyQ"],
+      transonly: ["AltLeft", "KeyW"],
+      style: ["AltLeft", "KeyC"],
+      popup: ["AltLeft", "KeyK"],
+      setting: ["AltLeft", "KeyO"],
+    };
+    const tranboxShortcut = ["AltLeft", "KeyS"];
+    const setting = {
+      shortcuts,
+      tranboxSetting: { transOpen: true, tranboxShortcut },
+    };
+    const findShortcut = (keys) =>
+      shortcutRegister.mock.calls.find(
+        ([registered]) => JSON.stringify(registered) === JSON.stringify(keys)
+      );
+    const press = (keys) => {
+      const registration = findShortcut(keys);
+      expect(registration).toBeDefined();
+      registration[1]();
+    };
+
+    test.each([
+      ["translate", shortcuts.translate, "trans-toggle"],
+      ["translate-only", shortcuts.transonly, "trans-toggle-only"],
+      ["style", shortcuts.style, "trans-toggle-style"],
+      ["popup", shortcuts.popup, "popup-toggle"],
+      ["selection", tranboxShortcut, "transbox-toggle"],
+    ])(
+      "a child frame hands the %s shortcut to the top frame",
+      (_name, keys, action) => {
+        createManager({ isUserscript: true, isIframe: true, setting }).start();
+
+        press(keys);
+
+        // The top frame runs the action and relays it back down, so the
+        // focused child must neither act nor relay on the key press itself.
+        expect(sendTopMsg).toHaveBeenCalledTimes(1);
+        expect(sendTopMsg).toHaveBeenCalledWith(action);
+        expect(sendIframeMsg).not.toHaveBeenCalled();
+        const translator = mockTranslatorInstances[0];
+        expect(translator.toggle).not.toHaveBeenCalled();
+        expect(translator.toggleTransOnly).not.toHaveBeenCalled();
+        expect(translator.toggleStyle).not.toHaveBeenCalled();
+        expect(mockTransboxInstances[0].toggle).not.toHaveBeenCalled();
+      }
+    );
+
+    test("a child frame applies the relayed action once without sending it up again", () => {
+      createManager({ isUserscript: true, isIframe: true, setting }).start();
+      press(shortcuts.translate);
+      sendTopMsg.mockClear();
+
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { action: "trans-toggle" } })
+      );
+
+      expect(mockTranslatorInstances[0].toggle).toHaveBeenCalledTimes(1);
+      expect(sendTopMsg).not.toHaveBeenCalled();
+    });
+
+    test("a child frame leaves the settings shortcut to the top frame", () => {
+      createManager({ isUserscript: true, isIframe: true, setting }).start();
+
+      expect(findShortcut(shortcuts.setting)).toBeUndefined();
+    });
+
+    test("the top frame runs its shortcuts itself and relays them to frames", () => {
+      createManager({ isUserscript: true, setting }).start();
+
+      press(shortcuts.translate);
+
+      expect(mockTranslatorInstances[0].toggle).toHaveBeenCalledTimes(1);
+      expect(sendIframeMsg).toHaveBeenCalledWith("trans-toggle", undefined);
+      expect(sendTopMsg).not.toHaveBeenCalled();
+      expect(findShortcut(shortcuts.setting)).toBeDefined();
+    });
+
+    test("the extension registers no page shortcuts in any frame", () => {
+      createManager({ setting }).start();
+      createManager({ isIframe: true, setting }).start();
+
+      expect(shortcutRegister).not.toHaveBeenCalled();
+    });
+  });
+
   test("rejects page operations when only PDF selection translation exists", () => {
     const manager = createManager({ transboxOnly: true });
     manager.start();
@@ -1801,5 +2149,208 @@ describe("TranslatorManager SPA lifecycle", () => {
       browser.runtime.onMessage.addListener.mock.calls[0][0]
     );
     expect(mockTransboxInstances[0].disable).toHaveBeenCalledTimes(1);
+  });
+
+  test("syncs settings and rules to imageTranslateManager on storage update and MSG_TRANS_PUTRULE", () => {
+    const manager = createManager({
+      setting: { transApis: [{ apiSlug: "initial" }] },
+    });
+    manager.start();
+    const imageManager = mockImageTranslateInstances[0];
+
+    const newSetting = {
+      transApis: [{ apiSlug: "updated" }],
+      imageTranslateSetting: { fromLang: "en" },
+    };
+    sendSettingChange(newSetting);
+    expect(imageManager.updateSetting).toHaveBeenCalledWith(
+      expect.objectContaining(newSetting)
+    );
+
+    const newRule = { minWidth: 150 };
+    const handler = browser.runtime.onMessage.addListener.mock.calls[0][0];
+    handler({ action: "trans-putrule", args: newRule }, {}, jest.fn());
+    expect(imageManager.updateRule).toHaveBeenCalledWith(newRule);
+    expect(mockTransboxInstances[0].update).toHaveBeenCalledWith({
+      rule: expect.objectContaining(newRule),
+    });
+  });
+
+  test("preserves complete selection rules across successive patches", () => {
+    const rule = {
+      toLang: "zh-CN",
+      terms: "React,框架",
+      aiTerms: "component,组件",
+      termsList: ["frontend"],
+      terminologySources: [{ terms: "React,框架", termsList: ["frontend"] }],
+    };
+    const manager = createManager({ rule });
+    manager.start();
+    const handler = browser.runtime.onMessage.addListener.mock.calls.at(-1)[0];
+    handler({ action: "trans-putrule", args: { toLang: "en" } }, {}, jest.fn());
+    handler(
+      { action: "trans-putrule", args: { fromLang: "ja" } },
+      {},
+      jest.fn()
+    );
+    expect(mockTransboxInstances.at(-1).update).toHaveBeenLastCalledWith({
+      rule: expect.objectContaining({ ...rule, toLang: "en", fromLang: "ja" }),
+    });
+  });
+
+  test("passes initial rule to TransboxManager on creation", () => {
+    const rule = { terms: "apple,苹果", termsList: ["tbl_1"] };
+    const manager = createManager({ rule });
+    manager.start();
+    expect(mockTransboxArgs[mockTransboxArgs.length - 1]).toEqual(
+      expect.objectContaining({
+        rule: expect.objectContaining(rule),
+      })
+    );
+  });
+
+  describe("security: external event and iframe message isolation", () => {
+    test("snapshots a changing action getter before dispatch", () => {
+      createManager().start();
+      let reads = 0;
+      const detail = {
+        get action() {
+          return ++reads === 1 ? "trans-toggle" : "trans-putrule";
+        },
+        args: { toLang: "fr", transStartHook: "args => args" },
+      };
+      window.dispatchEvent(new CustomEvent("kiss-translator", { detail }));
+      expect(reads).toBe(1);
+      expect(mockTranslatorInstances[0].toggle).toHaveBeenCalledTimes(1);
+      expect(mockTranslatorInstances[0].updateRule).not.toHaveBeenCalled();
+    });
+
+    test("ignores throwing getters without dispatching or broadcasting", () => {
+      createManager().start();
+      const detail = {
+        action: "trans-toggle",
+        get args() {
+          throw new Error("page getter");
+        },
+      };
+      expect(() =>
+        window.dispatchEvent(new CustomEvent("kiss-translator", { detail }))
+      ).not.toThrow();
+      expect(mockTranslatorInstances[0].toggle).not.toHaveBeenCalled();
+      expect(sendIframeMsg).not.toHaveBeenCalled();
+    });
+
+    test("snapshots enabled and strips internal routing fields", () => {
+      createManager().start();
+      let reads = 0;
+      const detail = {
+        action: "trans-toggle",
+        expectedDocumentToken: "attacker-token",
+        args: {
+          get enabled() {
+            return ++reads === 1;
+          },
+        },
+      };
+      window.dispatchEvent(new CustomEvent("kiss-translator", { detail }));
+      expect(reads).toBe(1);
+      expect(mockTranslatorInstances[0].enable).toHaveBeenCalledTimes(1);
+      expect(sendIframeMsg).toHaveBeenCalledWith("trans-toggle", {
+        enabled: true,
+      });
+    });
+
+    test("projects content panel updates and applies them in nested frames", () => {
+      createManager().start();
+      const patch = { toLang: "fr", isPlainText: true };
+      PopupManager.mock.calls[0][0].processActions({
+        action: "trans-putrule",
+        args: { ...patch, transStartHook: "args => args" },
+      });
+      expect(mockTranslatorInstances[0].updateRule).toHaveBeenCalledWith(
+        expect.objectContaining({ transStartHook: "args => args" })
+      );
+      expect(sendIframeMsg).toHaveBeenLastCalledWith("trans-putrule", patch);
+      createManager({ isIframe: true }).start();
+      sendIframeMsg.mockClear();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://other.invalid",
+          data: { action: "trans-putrule", args: patch },
+        })
+      );
+      expect(mockTranslatorInstances[1].updateRule).toHaveBeenCalledWith(patch);
+      expect(sendIframeMsg).toHaveBeenLastCalledWith("trans-putrule", patch);
+    });
+
+    test.each([
+      "transStartHook",
+      "transEndHook",
+      "injectJs",
+      "injectCss",
+      "reqHook",
+      "__proto__",
+    ])("rejects a mixed iframe patch containing %s", (field) => {
+      createManager({ isIframe: true }).start();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            action: "trans-putrule",
+            args: { toLang: "fr", [field]: "payload" },
+          },
+        })
+      );
+      expect(mockTranslatorInstances[0].updateRule).not.toHaveBeenCalled();
+      expect(sendIframeMsg).not.toHaveBeenCalled();
+    });
+
+    test("rejects trans-putrule from untrusted DOM kiss-translator CustomEvent", () => {
+      createManager().start();
+      const patch = {
+        transStartHook: "args => args",
+        injectJs: "document.title = 'audit'",
+      };
+      window.dispatchEvent(
+        new CustomEvent("kiss-translator", {
+          detail: { action: "trans-putrule", args: patch },
+        })
+      );
+      expect(mockTranslatorInstances[0].updateRule).not.toHaveBeenCalled();
+    });
+
+    test("allows authorized UI action from untrusted DOM kiss-translator CustomEvent", () => {
+      createManager().start();
+      window.dispatchEvent(
+        new CustomEvent("kiss-translator", {
+          detail: { action: "trans-toggle" },
+        })
+      );
+      expect(mockTranslatorInstances[0].toggle).toHaveBeenCalled();
+    });
+
+    test("rejects trans-putrule from cross-window iframe postMessage", () => {
+      createManager({ isIframe: true }).start();
+      const patch = { transStartHook: "args => args" };
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://attacker.invalid",
+          source: window,
+          data: { action: "trans-putrule", args: patch },
+        })
+      );
+      expect(mockTranslatorInstances[0].updateRule).not.toHaveBeenCalled();
+    });
+
+    test("allows authorized sync action from iframe postMessage", () => {
+      createManager({ isIframe: true }).start();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://trusted.local",
+          source: window,
+          data: { action: "trans-toggle" },
+        })
+      );
+      expect(mockTranslatorInstances[0].toggle).toHaveBeenCalled();
+    });
   });
 });

@@ -1,8 +1,6 @@
 import { supportsTouch } from "../libs/touchCapability";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
-import Button from "@mui/material/Button";
-import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
@@ -14,12 +12,15 @@ import {
 import { sendTabMsg } from "../libs/msg";
 import { useMouseHoverSetting } from "../hooks/MouseHover";
 import { useI18n } from "../hooks/I18n";
-import { SettingProvider } from "../hooks/Setting";
-import ThemeProvider from "../hooks/M3Theme";
+import { createMenuKeyDownHandler } from "../libs/menuFocus";
 
 function useTouchState(processActions) {
   const [state, setState] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const { updateMouseHoverSetting } = useMouseHoverSetting();
   const dispatch = useCallback(
     async (action, args) => {
       try {
@@ -30,7 +31,9 @@ function useTouchState(processActions) {
           throw new Error("Missing touch translation state");
         if (
           action === MSG_TOUCH_TRANSLATE_MODE_SET &&
-          result.touchTranslate.mode !== args.mode
+          (result.touchTranslate.mode !== args.mode ||
+            (args.direction &&
+              result.touchTranslate.direction !== args.direction))
         )
           throw new Error("Page rejected touch mode");
         setState(result.touchTranslate);
@@ -56,69 +59,172 @@ function useTouchState(processActions) {
     document.addEventListener(EVENT_KISS_INNER, update);
     return () => document.removeEventListener(EVENT_KISS_INNER, update);
   }, [dispatch]);
-  return { state, failed, dispatch };
-}
-
-function ConnectedTouchControl({ processActions, inlineFeedback = false }) {
-  const i18n = useI18n();
-  const { state, failed, dispatch } = useTouchState(processActions);
-  const { updateMouseHoverSetting } = useMouseHoverSetting();
-  const [pending, setPending] = useState(false);
-  const change = async (mode) => {
+  const change = async (mode, direction) => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setPending(true);
+    setSaveFailed(false);
     try {
-      const result = await dispatch(MSG_TOUCH_TRANSLATE_MODE_SET, { mode });
-      if (mode !== "off" && result?.mode === mode)
-        await updateMouseHoverSetting({ touchMode: mode });
+      const result = await dispatch(MSG_TOUCH_TRANSLATE_MODE_SET, {
+        mode,
+        ...(direction ? { direction } : {}),
+      });
+      if (result?.mode === mode) {
+        try {
+          await updateMouseHoverSetting({
+            touchMode: mode,
+            ...(direction ? { touchDirection: direction } : {}),
+          });
+        } catch {
+          setSaveFailed(true);
+        }
+      }
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   };
+  return { state, failed, saveFailed, pending, change };
+}
+
+function ConnectedTouchControl({
+  processActions,
+  inlineFeedback = false,
+  compact = false,
+}) {
+  const fieldRef = useRef(null);
+  const navigateMenu = useMemo(
+    () => createMenuKeyDownHandler({ shadowOnly: true, disableListWrap: true }),
+    []
+  );
+  const i18n = useI18n();
+  const { state, failed, saveFailed, pending, change } =
+    useTouchState(processActions);
   if (!state || (!state.supported && state.mode === "off")) return null;
   return (
-    <Stack spacing={1} sx={{ p: 1 }} data-kiss-touch-ui>
+    <Stack
+      spacing={compact ? 0 : 1}
+      sx={compact ? { display: "contents" } : { p: 1 }}
+      data-kiss-touch-ui
+    >
       <TextField
+        ref={fieldRef}
+        sx={
+          compact
+            ? {
+                minWidth: 0,
+                "& .MuiSelect-select": {
+                  py: 0,
+                  pl: 1,
+                  pr: "24px !important",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                },
+                "& fieldset": { border: 0 },
+              }
+            : undefined
+        }
+        InputProps={
+          compact
+            ? {
+                sx: {
+                  height: 40,
+                  minHeight: 40,
+                  boxSizing: "border-box",
+                  borderRadius: "12px",
+                  background: "var(--kt-sf2)",
+                  fontSize: 12,
+                },
+              }
+            : undefined
+        }
         SelectProps={{
-          MenuProps: { PaperProps: { "data-kiss-touch-ui": true } },
+          inputProps: {
+            "aria-label": i18n("touch_paragraph"),
+            title: i18n(
+              state.mode === "off"
+                ? "touch_off"
+                : state.mode === "tap"
+                  ? "touch_tap"
+                  : state.direction === "left"
+                    ? "touch_left"
+                    : "touch_right"
+            ),
+          },
+          MenuProps: {
+            "data-kiss-touch-ui": true,
+            // Keep styles in the shadow tree, outside the draggable transform.
+            container: () =>
+              fieldRef.current?.closest(".kt-m3-root") ||
+              fieldRef.current?.ownerDocument.body,
+            disableScrollLock: true,
+            disableAutoFocus: true,
+            disableEnforceFocus: true,
+            MenuListProps: { onKeyDownCapture: navigateMenu },
+            sx: { zIndex: 2147483647 },
+            PaperProps: { "data-kiss-touch-ui": true },
+          },
         }}
         select
         size="small"
         fullWidth
-        label={i18n("touch_paragraph")}
-        value={state.mode}
+        label={compact ? undefined : i18n("touch_paragraph")}
+        value={
+          state.mode === "swipe"
+            ? `swipe-${state.direction === "left" ? "left" : "right"}`
+            : state.mode
+        }
         disabled={
           pending ||
           ((!state.supported || state.blocked) && state.mode === "off")
         }
-        onChange={(event) => change(event.target.value)}
+        onChange={(event) => {
+          const [mode, direction] = event.target.value.split("-");
+          change(mode, direction);
+        }}
       >
         <MenuItem value="off">{i18n("touch_off")}</MenuItem>
         <MenuItem value="tap" disabled={!state.supported || state.blocked}>
           {i18n("touch_tap")}
         </MenuItem>
-        <MenuItem value="swipe" disabled={!state.supported || state.blocked}>
-          {i18n(state.direction === "left" ? "touch_left" : "touch_right")}
-        </MenuItem>
+        {["right", "left"].map((direction) => (
+          <MenuItem
+            key={direction}
+            value={`swipe-${direction}`}
+            disabled={!state.supported || state.blocked}
+          >
+            {i18n(direction === "left" ? "touch_left" : "touch_right")}
+          </MenuItem>
+        ))}
       </TextField>
-      {(failed || !state.supported || state.blocked) &&
+      {(failed || saveFailed || !state.supported || state.blocked) &&
         (inlineFeedback ? (
-          <span role="status" className="kt-popup-action-error">
+          <span
+            role="status"
+            className="kt-popup-action-error"
+            style={compact ? { gridColumn: "1 / -1" } : undefined}
+          >
             {i18n(
-              failed
-                ? "touch_failed"
-                : state.blocked
-                  ? "touch_blocked"
-                  : "touch_unsupported"
+              saveFailed
+                ? "touch_save_failed"
+                : failed
+                  ? "touch_failed"
+                  : state.blocked
+                    ? "touch_blocked"
+                    : "touch_unsupported"
             )}
           </span>
         ) : (
           <Alert severity="info">
             {i18n(
-              failed
-                ? "touch_failed"
-                : state.blocked
-                  ? "touch_blocked"
-                  : "touch_unsupported"
+              saveFailed
+                ? "touch_save_failed"
+                : failed
+                  ? "touch_failed"
+                  : state.blocked
+                    ? "touch_blocked"
+                    : "touch_unsupported"
             )}
           </Alert>
         ))}
@@ -128,58 +234,4 @@ function ConnectedTouchControl({ processActions, inlineFeedback = false }) {
 
 export default function TouchTranslateControl(props) {
   return supportsTouch() ? <ConnectedTouchControl {...props} /> : null;
-}
-
-function Status({ processActions }) {
-  const i18n = useI18n();
-  const { state, dispatch, failed } = useTouchState(processActions);
-  if (!state || state.mode === "off") return null;
-  return (
-    <Paper
-      role="status"
-      data-kiss-touch-ui
-      elevation={3}
-      sx={{
-        position: "fixed",
-        bottom: "max(16px, env(safe-area-inset-bottom))",
-        zIndex: 2147483647,
-        left: "50%",
-        transform: "translateX(-50%)",
-        p: 1,
-        borderRadius: 3,
-        maxWidth: "calc(100vw - 24px)",
-        width: "max-content",
-      }}
-    >
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <span>
-          {i18n(
-            state.mode === "tap"
-              ? "touch_tap"
-              : state.direction === "left"
-                ? "touch_left"
-                : "touch_right"
-          )}
-        </span>
-        <Button
-          onClick={() =>
-            dispatch(MSG_TOUCH_TRANSLATE_MODE_SET, { mode: "off" })
-          }
-        >
-          {i18n("touch_exit")}
-        </Button>
-      </Stack>
-      {failed && <Alert severity="error">{i18n("touch_failed")}</Alert>}
-    </Paper>
-  );
-}
-
-export function TouchTranslateStatus(props) {
-  return (
-    <SettingProvider context="touchStatus">
-      <ThemeProvider>
-        <Status {...props} />
-      </ThemeProvider>
-    </SettingProvider>
-  );
 }

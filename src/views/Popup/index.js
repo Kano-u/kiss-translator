@@ -1,3 +1,4 @@
+import { normalizeTranboxFontSize } from "../../config/tranboxFont";
 import {
   useCallback,
   useEffect,
@@ -25,8 +26,9 @@ import {
   OPT_POPUP_DEFAULT_VIEW_TEXT,
   resolveApiPromptList,
 } from "../../config";
-import { kissLog } from "../../libs/log";
+import { logger } from "../../libs/log";
 import PopupCont from "./PopupCont";
+import BottomActions from "./BottomActions";
 import TranslationPanelSurface from "../../components/TranslationPanel/Surface";
 import TranslationPanelHeader from "../../components/TranslationPanel/Header";
 import TranslationPanelContent from "../../components/TranslationPanel/Content";
@@ -149,11 +151,13 @@ function useFitSeparateWindow(enabled, panelRef) {
               availLeft: window.screen?.availLeft * screenScale,
               availTop: window.screen?.availTop * screenScale,
             })
-          ).catch((error) => kissLog("fit separate window", error));
+          ).catch((error) =>
+            logger.child("popup").info("fit separate window", error)
+          );
         });
       } catch (error) {
         // Keep the default size if the window closes or its APIs are unavailable.
-        kissLog("measure separate window", error);
+        logger.child("popup").debug("measure separate window", error);
       }
     };
 
@@ -174,7 +178,7 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
   const [text, setText] = useState("");
   const [simpleStyle, setSimpleStyle] = useState(false);
   const i18n = useI18n();
-  const { setting } = useSetting();
+  const { setting, updateChild } = useSetting();
   const shouldReadClipboardInitially =
     isAutoTranslateClipboardSupported &&
     (setting?.autoTranslateClipboard ?? false);
@@ -324,6 +328,7 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
       toLang2,
       aiDictApiSlug,
       aiDictPromptSlug,
+      ttsApiSlug,
     },
     langDetector = {},
     prompts = [],
@@ -347,19 +352,37 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
           parseLatex={parseLatex}
           autoFocusInput={autoFocusInput}
           isVisible={isVisible}
+          enDict={enDict}
+          enSug={enSug}
+          aiDictApiSlug={aiDictApiSlug}
+          aiDictPromptSlug={aiDictPromptSlug}
+          ttsApiSlug={ttsApiSlug}
+          prompts={prompts}
           syncExternalTextWhileEditing
         />
       </div>
     );
   }
 
+  const isMinimal = simpleStyle && Boolean(text.trim());
+
   return (
-    <div className="kt-popup-text-panel" ref={panelRef}>
+    <div
+      className={`kt-popup-text-panel${isMinimal ? " kt-popup-text-panel--minimal" : ""}`}
+      ref={panelRef}
+    >
       <TranslationPanelSurface embedded>
         <TranslationPanelContent
+          fontSize={normalizeTranboxFontSize(setting.tranboxSetting.fontSize)}
           configActions={
             isSeparate ? (
               <TranslationPanelHeader
+                fontSize={normalizeTranboxFontSize(
+                  setting.tranboxSetting.fontSize
+                )}
+                onFontSizeChange={(fontSize) =>
+                  updateChild("tranboxSetting")({ fontSize })
+                }
                 compact
                 simpleStyle={simpleStyle}
                 setSimpleStyle={setSimpleStyle}
@@ -374,12 +397,13 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
           toLang={toLang}
           toLang2={toLang2}
           transApis={resolvedTransApis}
-          simpleStyle={isSeparate && simpleStyle && Boolean(text.trim())}
+          simpleStyle={isMinimal}
           langDetector={langDetector}
           enDict={enDict}
           enSug={enSug}
           aiDictApiSlug={aiDictApiSlug}
           aiDictPromptSlug={aiDictPromptSlug}
+          ttsApiSlug={ttsApiSlug}
           prompts={prompts}
           translateVariants={translateVariants}
           parseLatex={parseLatex}
@@ -500,7 +524,7 @@ export default function Popup() {
     try {
       if ((await sendBgMsg(MSG_OPEN_OPTIONS)) === true) window.close();
     } catch (err) {
-      kissLog("open options page from popup", err);
+      logger.child("popup").error("open options page from popup", err);
     }
   }, []);
 
@@ -610,7 +634,6 @@ export default function Popup() {
             rule={rule}
             setting={setting}
             setRule={setRule}
-            handleOpenSetting={handleOpenSetting}
           />
         ) : isLoading ? (
           <div
@@ -621,30 +644,35 @@ export default function Popup() {
             <AutorenewRoundedIcon />
           </div>
         ) : (
-          <div className="kt-popup-empty">
-            <span>{i18n("popup_page_unavailable")}</span>
-            <div className="kt-popup-empty__actions">
-              <Button
-                variant="text"
-                onClick={() => {
-                  window.open(REVIEW_URL, "_blank", "noopener,noreferrer");
-                }}
-              >
-                {i18n("comment_support")}
-              </Button>
-              <Button
-                variant="text"
-                onClick={() => {
-                  window.open(SUPPORT_URL, "_blank", "noopener,noreferrer");
-                }}
-              >
-                {i18n("appreciate_support")}
-              </Button>
-              <Button variant="text" onClick={handleOpenSetting}>
-                {i18n("setting")}
-              </Button>
+          <>
+            <div className="kt-popup-empty">
+              <span>{i18n("popup_page_unavailable")}</span>
+              <div className="kt-popup-empty__actions">
+                <Button
+                  variant="text"
+                  onClick={() => {
+                    window.open(REVIEW_URL, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  {i18n("comment_support")}
+                </Button>
+                <Button
+                  variant="text"
+                  onClick={() => {
+                    window.open(SUPPORT_URL, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  {i18n("appreciate_support")}
+                </Button>
+                <Button variant="text" onClick={handleOpenSetting}>
+                  {i18n("setting")}
+                </Button>
+              </div>
             </div>
-          </div>
+            <div className="kt-popup-content">
+              <BottomActions />
+            </div>
+          </>
         )}
       </div>
       {hasVisitedText && (

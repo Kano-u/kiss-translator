@@ -34,14 +34,18 @@ jest.mock("./shortcut", () => ({
 
 jest.mock("../apis", () => ({ apiTranslate: jest.fn() }));
 jest.mock("./svg", () => ({ createLoadingSVG: jest.fn() }));
-jest.mock("./log", () => ({
-  logger: {
-    debug: jest.fn(),
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
-  },
-}));
+jest.mock("./log", () =>
+  jest.requireActual("../testUtils/scopedLogMock").withScopedLogMock(
+    (() => ({
+      logger: {
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+      },
+    }))()
+  )
+);
 
 const { InputTranslator } = require("./inputTranslate");
 const { stepShortcutRegister } = require("./shortcut");
@@ -141,6 +145,49 @@ describe("InputTranslator input button", () => {
     focusTarget(translator, target);
 
     expect(getFloatButton(target)).toBeTruthy();
+    expect(getFloatButton(target).hasAttribute("data-kiss-ui")).toBe(true);
+  });
+
+  test.each([false, true])(
+    "excludes own UI across shadow roots (nested: %s)",
+    async (nested) => {
+      const pageInput = document.createElement("input");
+      focusTarget(translator, pageInput);
+      const button = getFloatButton(pageInput);
+      const host = document.createElement("div");
+      host.setAttribute("data-kiss-ui", "");
+      document.body.appendChild(host);
+      let root = host.attachShadow({ mode: "open" });
+      if (nested) {
+        const innerHost = document.createElement("div");
+        root.appendChild(innerHost);
+        root = innerHost.attachShadow({ mode: "open" });
+      }
+      const ownInput = document.createElement("textarea");
+      ownInput.value = "Do not translate extension UI";
+      root.appendChild(ownInput);
+      ownInput.focus();
+      translator.handleFocusIn();
+      expect(button.style.display).toBe("none");
+      apiTranslate.mockClear();
+      await translator.handleTranslate();
+      expect(apiTranslate).not.toHaveBeenCalled();
+      expect(ownInput.value).toBe("Do not translate extension UI");
+      translator.enable();
+      expect(button.style.display).toBe("none");
+    }
+  );
+
+  test("allows inputs inside third-party shadow roots", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = host.attachShadow({ mode: "open" });
+    const target = document.createElement("textarea");
+    root.appendChild(target);
+    target.getBoundingClientRect = jest.fn(() => makeRect());
+    target.focus();
+    translator.handleFocusIn();
+    expect(getFloatButton(host)).toBeTruthy();
   });
 
   test.each([
@@ -268,5 +315,75 @@ describe("InputTranslator input button", () => {
       })
     );
     expect(target.value).toBe("First isn't & simple\n\nSecond");
+  });
+  test.each(["textarea", "shadow textarea"])(
+    "a delayed translation does not refocus a %s after focus moves",
+    async (kind) => {
+      translator.disable();
+      const primary = { apiSlug: "primary", apiType: "Microsoft" };
+      translator = new InputTranslator({
+        inputRule: { transOpen: false, apiSlug: "primary" },
+        transApis: [primary],
+      });
+      resolveApiPromptSettings.mockReturnValue(primary);
+      createLoadingSVG.mockReturnValue(
+        document.createElementNS("http://www.w3.org/2000/svg", "svg")
+      );
+      let finish;
+      apiTranslate.mockReset().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const target = document.createElement("textarea");
+      target.value = "original";
+      if (kind === "shadow textarea") {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        host.attachShadow({ mode: "open" }).appendChild(target);
+      } else {
+        document.body.appendChild(target);
+      }
+      target.focus();
+      const pending = translator.handleTranslate({ isBtnTrigger: true });
+      const other = document.createElement("input");
+      other.value = "typing elsewhere";
+      document.body.appendChild(other);
+      other.focus();
+      finish({ trText: "translated", isSame: false });
+      await pending;
+
+      expect(document.activeElement).toBe(other);
+      expect(target.value).toBe("original");
+      expect(other.value).toBe("typing elsewhere");
+    }
+  );
+  test("selected failure does not use a leftover fallback list", async () => {
+    translator.disable();
+    const primary = { apiSlug: "primary", apiType: "Microsoft" };
+    translator = new InputTranslator({
+      inputRule: {
+        transOpen: true,
+        showDot: "always",
+        apiSlug: "primary",
+        apiSlugs: ["backup"],
+        fromLang: "en",
+        toLang: "zh-CN",
+      },
+      transApis: [primary, { ...primary, apiSlug: "backup" }],
+    });
+    resolveApiPromptSettings.mockReturnValue(primary);
+    createLoadingSVG.mockReturnValue(
+      document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    );
+    apiTranslate.mockReset().mockRejectedValue(new Error("selected failed"));
+    const target = document.createElement("textarea");
+    target.value = "original";
+    focusTarget(translator, target);
+    await translator.handleTranslate({ isBtnTrigger: true });
+    expect(apiTranslate).toHaveBeenCalledTimes(1);
+    expect(apiTranslate.mock.calls[0][0].apiSetting.apiSlug).toBe("primary");
+    expect(target.value).toBe("original");
   });
 });

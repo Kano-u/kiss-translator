@@ -10,6 +10,7 @@ import { handlePing, injectScript } from "./libs/gm";
 import { matchRule } from "./libs/rules";
 import { trySyncAllSubRules } from "./libs/subRules";
 import { isInBlacklist } from "./libs/blacklist";
+import { isFabHiddenOnPage } from "./libs/fabVisibility";
 import { createBlacklistStartupRecovery } from "./libs/blacklistStartup";
 import { runSubtitle } from "./subtitle/subtitle";
 import { logger } from "./libs/log";
@@ -164,7 +165,7 @@ async function getFavWords(rule) {
     try {
       return Object.keys(await getWordsWithDefault());
     } catch (err) {
-      logger.info("get fav words", err);
+      logger.child("common").warn("get fav words", err);
     }
   }
 
@@ -233,11 +234,6 @@ function hasIframeTranslatableText() {
   return Boolean(walker.nextNode());
 }
 
-async function waitForIframeTranslatableText() {
-  await waitForDocumentReady();
-  return hasIframeTranslatableText();
-}
-
 /**
  * 前端翻译器的核心运行总入口。
  * @param {boolean} isUserscript 是否作为油猴 Userscript 脚本模式运行 (false 代表作为浏览器 Extension 运行)
@@ -257,7 +253,7 @@ export async function run(isUserscript = false) {
 
       // 0. 执行核心数据迁移 (针对油猴等无后台更新事件的场景)
       const { runDataMigration } = await import("./libs/storage");
-      await runDataMigration();
+      if ((await runDataMigration()) === false) return;
     }
 
     // 1. 加载本地设置
@@ -274,7 +270,9 @@ export async function run(isUserscript = false) {
       !contentType.includes("html") &&
       !isPdfDocument
     ) {
-      logger.info("Skip running in document content type: ", contentType);
+      logger
+        .child("common")
+        .info("Skip running in document content type: ", contentType);
       return;
     }
 
@@ -290,9 +288,12 @@ export async function run(isUserscript = false) {
       blacklistStartupRecovery.cancel();
     }
 
-    // 5.1. iframe 空内容拦截：默认允许 iframe 翻译，但空 iframe 不继续挂载后续脚本
-    if (isIframe && !(await waitForIframeTranslatableText())) {
-      return;
+    // srcdoc 可能在文档就绪后才填充内容，需要先启动以接收翻译指令并监听 DOM。
+    if (isIframe) {
+      await waitForDocumentReady();
+      if (document.URL !== "about:srcdoc" && !hasIframeTranslatableText()) {
+        return;
+      }
     }
 
     // 6. 细粒度划词/输入框/鼠标悬停组件的专属黑名单拦截，若命中则单独禁用该交互组件
@@ -312,13 +313,9 @@ export async function run(isUserscript = false) {
     const rule = await matchRule(href, setting);
     const favWords = await getFavWords(rule);
     const fabConfig = { ...(await getFabWithDefault()) };
-    // 名单命中时反转全局显隐：全局显示为黑名单，全局隐藏为白名单。
-    if (
-      !isIframe &&
-      !isPdfDocument &&
-      isInBlacklist(href, fabConfig.hideExceptionList)
-    ) {
-      fabConfig.isHide = !fabConfig.isHide;
+    // Resolve the same page preference used by the FAB visibility action.
+    if (!isIframe && !isPdfDocument) {
+      fabConfig.isHide = isFabHiddenOnPage(fabConfig, href);
     }
 
     // Rule/subscription loading may outlive an API edit. Refresh this list
@@ -355,7 +352,7 @@ export async function run(isUserscript = false) {
       trySyncAllSubRules(setting);
     }
   } catch (err) {
-    console.error("[KISS-Translator]", err);
+    logger.child("content").error("content initialization failed", err);
     showErr(err.message); // 向前台页面绘制报错 Banner，便于用户感知与排查问题
   }
 }

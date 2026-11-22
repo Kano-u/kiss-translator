@@ -15,12 +15,28 @@ describe("Draggable FAB edge locking", () => {
   let originalClientWidth;
   let originalClientHeight;
   let getBoundingClientRect;
+  let originalInnerWidth;
+  let originalInnerHeight;
+  let originalScrollingElement;
 
   beforeEach(() => {
     jest.useFakeTimers();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    originalInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    originalInnerHeight = Object.getOwnPropertyDescriptor(
+      window,
+      "innerHeight"
+    );
+    originalScrollingElement = Object.getOwnPropertyDescriptor(
+      document,
+      "scrollingElement"
+    );
+    Object.defineProperty(document, "scrollingElement", {
+      configurable: true,
+      value: document.documentElement,
+    });
     originalClientWidth = Object.getOwnPropertyDescriptor(
       document.documentElement,
       "clientWidth"
@@ -73,11 +89,30 @@ describe("Draggable FAB edge locking", () => {
     jest.restoreAllMocks();
     putFab.mockReset();
     jest.useRealTimers();
-    restoreViewport("clientWidth", originalClientWidth);
-    restoreViewport("clientHeight", originalClientHeight);
+    restoreProperty(
+      document.documentElement,
+      "clientWidth",
+      originalClientWidth
+    );
+    restoreProperty(
+      document.documentElement,
+      "clientHeight",
+      originalClientHeight
+    );
+    restoreProperty(window, "innerWidth", originalInnerWidth);
+    restoreProperty(window, "innerHeight", originalInnerHeight);
+    restoreProperty(document, "scrollingElement", originalScrollingElement);
   });
 
   function setViewport(width, height) {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: width,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: height,
+    });
     Object.defineProperty(document.documentElement, "clientWidth", {
       configurable: true,
       value: width,
@@ -88,11 +123,11 @@ describe("Draggable FAB edge locking", () => {
     });
   }
 
-  function restoreViewport(property, descriptor) {
+  function restoreProperty(target, property, descriptor) {
     if (descriptor) {
-      Object.defineProperty(document.documentElement, property, descriptor);
+      Object.defineProperty(target, property, descriptor);
     } else {
-      delete document.documentElement[property];
+      delete target[property];
     }
   }
 
@@ -156,6 +191,28 @@ describe("Draggable FAB edge locking", () => {
     expect(draggable.style.transform).toBe("translate(1180px, 400px)");
   });
 
+  test("uses the quirks-mode viewport during immediate resize", () => {
+    jest.spyOn(document, "compatMode", "get").mockReturnValue("BackCompat");
+    Object.defineProperty(document, "scrollingElement", {
+      configurable: true,
+      value: document.body,
+    });
+    jest.spyOn(document.body, "clientWidth", "get").mockReturnValue(1200);
+    jest.spyOn(document.body, "clientHeight", "get").mockReturnValue(800);
+    setViewport(1200, 800);
+    Object.defineProperty(document.documentElement, "clientHeight", {
+      configurable: true,
+      value: 9441,
+    });
+    const fab = renderFab();
+
+    act(() => window.dispatchEvent(new Event("resize")));
+    expect(draggable.style.transform).toBe("translate(1180px, 400px)");
+
+    rerenderFab(fab, { windowSize: { w: 1200, h: 800 } });
+    expect(draggable.style.transform).toBe("translate(1180px, 400px)");
+  });
+
   test.each([
     ["left", -20, 100, { x: 0, y: 100 }, { x: 0, y: 200 }],
     ["right", 580, 100, { x: 560, y: 100 }, { x: 1160, y: 200 }],
@@ -205,6 +262,78 @@ describe("Draggable FAB edge locking", () => {
 
     expect(draggable.style.width).toBe("360px");
     expect(draggable.querySelector(".MuiPaper-root")).not.toBeNull();
+  });
+
+  test("applies a non-snapping panel's initial position before paint", () => {
+    renderFab({ snapEdge: false, left: 120, top: 90 });
+    expect(draggable.style.transform).toBe("translate(120px, 90px)");
+    expect(putFab).not.toHaveBeenCalled();
+  });
+
+  test("centers using the rendered panel height instead of its estimate", () => {
+    getBoundingClientRect.mockReturnValue({ width: 360, height: 200 });
+    renderFab({
+      snapEdge: false,
+      left: undefined,
+      top: undefined,
+      width: 360,
+      height: 442,
+    });
+    expect(draggable.style.transform).toBe("translate(120px, 100px)");
+  });
+
+  test("centers a new panel and restores its reported position after remount", () => {
+    const onPositionChange = jest.fn();
+    renderFab({
+      snapEdge: false,
+      left: undefined,
+      top: undefined,
+      onPositionChange,
+    });
+    expect(draggable.style.transform).toBe("translate(280px, 180px)");
+    expect(onPositionChange).toHaveBeenLastCalledWith({
+      x: 280 / 600,
+      y: 180 / 400,
+    });
+
+    const handle = draggable.firstElementChild.firstElementChild;
+    act(() =>
+      handle.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          clientX: 290,
+          clientY: 190,
+        })
+      )
+    );
+    act(() =>
+      handle.dispatchEvent(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          clientX: 390,
+          clientY: 240,
+        })
+      )
+    );
+    act(() =>
+      handle.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }))
+    );
+    const saved = onPositionChange.mock.calls.at(-1)[0];
+    expect(draggable.getBoundingClientRect().left).toBeCloseTo(380);
+    expect(draggable.getBoundingClientRect().top).toBeCloseTo(230);
+
+    act(() => root.render(null));
+    renderFab({ snapEdge: false, left: saved.x * 600, top: saved.y * 400 });
+    expect(draggable.getBoundingClientRect().left).toBeCloseTo(380);
+    expect(draggable.getBoundingClientRect().top).toBeCloseTo(230);
+    expect(putFab).not.toHaveBeenCalled();
+  });
+
+  test("clamps a remembered panel inside a smaller viewport", () => {
+    const fab = renderFab({ snapEdge: false, left: 550, top: 350 });
+    setViewport(300, 200);
+    rerenderFab(fab, { windowSize: { w: 300, h: 200 } });
+    expect(draggable.style.transform).toBe("translate(260px, 160px)");
   });
 
   test("does not begin a panel drag from an interactive header control", () => {

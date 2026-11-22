@@ -55,6 +55,7 @@ jest.mock("./TranCont", () => {
     translateVariants,
     detectedLang,
     sourceDetectionPending,
+    translationContext,
   }) =>
     React.createElement("div", {
       "data-testid": "tran-cont",
@@ -64,17 +65,44 @@ jest.mock("./TranCont", () => {
       "data-translate-variants": String(translateVariants),
       "data-detected-lang": detectedLang,
       "data-source-detection-pending": String(sourceDetectionPending),
+      "data-translation-context": translationContext,
     });
 });
 
 jest.mock("./DictCont", () => {
   const React = require("react");
 
-  return () => React.createElement("div", { "data-testid": "default-dict" });
+  return function MockDictionary({
+    source,
+    toLang,
+    apiSetting,
+    translateVariants,
+  }) {
+    return React.createElement("div", {
+      "data-testid": "default-dict",
+      "data-source-sentence": source?.sentence || "",
+      "data-source-url": source?.url || "",
+      "data-to-lang": toLang,
+      "data-api-slug": apiSetting?.apiSlug || "",
+      "data-translate-variants": String(translateVariants),
+    });
+  };
 });
 
 jest.mock("./Zdic", () => () => null);
-jest.mock("./SugCont", () => () => null);
+jest.mock("./SugCont", () => {
+  const React = require("react");
+
+  return ({ text, enSug, toLang, apiSetting, translateVariants }) =>
+    React.createElement("div", {
+      "data-testid": "suggestions",
+      "data-text": text,
+      "data-en-sug": enSug,
+      "data-to-lang": toLang,
+      "data-api-slug": apiSetting?.apiSlug || "",
+      "data-translate-variants": String(translateVariants),
+    });
+});
 
 jest.mock("./AudioBtn", () => {
   const React = require("react");
@@ -463,6 +491,42 @@ describe("TranForm Playground presentation", () => {
     act(() => root.unmount());
   });
 
+  test("gaps the Playground action cluster by 8px", async () => {
+    const { container, root } = renderTranForm({
+      simpleStyle: false,
+      isPlaygound: true,
+    });
+    await flushEffects();
+
+    const actions = container.querySelector(
+      ".kt-translation-source .MuiStack-root"
+    );
+    expect(actions).not.toBeNull();
+    expect(actions.classList).toContain("kt-translation-text-field__actions");
+    expect(window.getComputedStyle(actions).gap).toBe("8px");
+
+    act(() => root.unmount());
+  });
+
+  test("gaps the selection-panel action cluster by the same 8px", async () => {
+    const { container, root } = renderTranForm({
+      simpleStyle: false,
+      isPlaygound: false,
+    });
+    await flushEffects();
+
+    const actions = container.querySelector(
+      ".kt-translation-source .MuiStack-root"
+    );
+    expect(actions).not.toBeNull();
+    expect(actions.classList).not.toContain(
+      "kt-translation-text-field__actions"
+    );
+    expect(window.getComputedStyle(actions).gap).toBe("8px");
+
+    act(() => root.unmount());
+  });
+
   test("ignores stale language detection and keeps the newest request busy", async () => {
     const first = createDeferred();
     const second = createDeferred();
@@ -838,19 +902,6 @@ describe("TranForm AI dictionary revalidates stale settings", () => {
       },
     ],
     [
-      "the API's own dictionary prompt is blank",
-      {
-        transApis: [
-          {
-            apiSlug: "openai",
-            apiName: "OpenAI",
-            apiType: "OpenAI",
-            dictPrompt: "   ",
-          },
-        ],
-      },
-    ],
-    [
       "the chosen prompt is not a dictionary prompt",
       {
         aiDictPromptSlug: "translate-en",
@@ -859,19 +910,6 @@ describe("TranForm AI dictionary revalidates stale settings", () => {
             slug: "translate-en",
             category: "translate prompt",
             systemPrompt: "Translate this",
-          },
-        ],
-      },
-    ],
-    [
-      "the chosen dictionary prompt is blank",
-      {
-        aiDictPromptSlug: "dict-en",
-        prompts: [
-          {
-            slug: "dict-en",
-            category: "dictionary prompt",
-            systemPrompt: "  ",
           },
         ],
       },
@@ -887,6 +925,37 @@ describe("TranForm AI dictionary revalidates stale settings", () => {
       root.unmount();
     });
   });
+
+  test.each([
+    {
+      transApis: [
+        {
+          apiSlug: "openai",
+          apiName: "OpenAI",
+          apiType: "OpenAI",
+          dictPrompt: "   ",
+        },
+      ],
+    },
+    {
+      aiDictPromptSlug: "dict-en",
+      prompts: [
+        {
+          slug: "dict-en",
+          category: "dictionary prompt",
+          systemPrompt: "  ",
+        },
+      ],
+    },
+  ])(
+    "offers the AI dictionary using defaults for blank settings (%#)",
+    async (props) => {
+      const { container, root } = renderTranForm(props);
+      await flushEffects();
+      expect(tabCount(container)).toBe(2);
+      act(() => root.unmount());
+    }
+  );
 
   test("still offers the AI dictionary when the stored settings are valid", async () => {
     const { container, root } = renderTranForm({
@@ -938,7 +1007,57 @@ describe("TranForm source input", () => {
     });
 
     expect(readText).toHaveBeenCalledTimes(1);
-    expect(setText).toHaveBeenCalledWith("clipboard text");
+    // Paste fills the visible draft without translating until submission.
+    const sourceInput = container.querySelector(
+      '.kt-translation-source textarea:not([aria-hidden="true"])'
+    );
+    expect(sourceInput.value).toBe("clipboard text");
+    expect(setText).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+  });
+
+  test("invalidates a selection source after editing even when the word is restored", () => {
+    const source = {
+      text: "library",
+      sentence: "The library is open.",
+      url: window.location.href,
+      contextTagName: "p",
+      contextTruncated: false,
+    };
+    const { container, root } = renderTranForm({
+      text: "library",
+      selectionSource: source,
+      setText: jest.fn(),
+      simpleStyle: false,
+      aiDictApiSlug: "-",
+      apiSlugs: ["openai"],
+      scene: { contextAwareTranslate: true },
+    });
+    const textarea = container.querySelector("textarea");
+    const dictionary = () =>
+      container.querySelector('[data-testid="default-dict"]');
+    const translationContext = () =>
+      container.querySelector('[data-testid="tran-cont"]').dataset
+        .translationContext;
+
+    expect(dictionary().dataset.sourceSentence).toBe(source.sentence);
+    expect(dictionary().dataset.sourceUrl).toBe(source.url);
+    expect(translationContext()).toBe(source.sentence);
+
+    act(() => {
+      Simulate.change(textarea, { target: { value: "other" } });
+    });
+    expect(dictionary().dataset.sourceSentence).toBe("");
+    expect(dictionary().dataset.sourceUrl).toBe("");
+    expect(translationContext()).toBe("");
+
+    act(() => {
+      Simulate.change(textarea, { target: { value: "library" } });
+    });
+    expect(dictionary().dataset.sourceSentence).toBe("");
+    expect(dictionary().dataset.sourceUrl).toBe("");
+    expect(translationContext()).toBe("");
 
     act(() => root.unmount());
   });
@@ -990,6 +1109,110 @@ describe("TranForm source input", () => {
   );
 });
 
+describe("TranForm context-aware translation", () => {
+  const source = {
+    text: "scale",
+    sentence: "The company plans to scale its operations across Asia.",
+    url: window.location.href,
+    contextTagName: "p",
+    contextTruncated: false,
+  };
+
+  beforeEach(() => {
+    apiDict.mockReset();
+    document.body.innerHTML = "";
+  });
+
+  const renderContext = (overrides = {}) =>
+    renderTranForm({
+      text: "scale",
+      selectionContext: source.sentence,
+      selectionSource: source,
+      apiSlugs: ["openai"],
+      enDict: "-",
+      aiDictApiSlug: "-",
+      scene: { contextAwareTranslate: true },
+      syncExternalTextWhileEditing: true,
+      ...overrides,
+    });
+
+  const readContext = (container) =>
+    container.querySelector('[data-testid="tran-cont"]').dataset
+      .translationContext;
+
+  test("uses the current valid page snapshot and resets for a new selection", () => {
+    const view = renderContext({ simpleStyle: false });
+    expect(readContext(view.container)).toBe(source.sentence);
+
+    const nextSource = {
+      text: "operations",
+      sentence: "operations expand quickly across Asia.",
+      url: window.location.href,
+      contextTagName: "p",
+      contextTruncated: false,
+    };
+    view.rerender({
+      text: "operations",
+      selectionSource: nextSource,
+      selectionContext: nextSource.sentence,
+    });
+    expect(
+      view.container.querySelector('[data-testid="tran-cont"]').dataset.text
+    ).toBe("operations");
+    expect(
+      view.container.querySelector(".kt-translation-source textarea").value
+    ).toBe("operations");
+    expect(readContext(view.container)).toBe(nextSource.sentence);
+    act(() => view.root.unmount());
+  });
+
+  test("matches selection whitespace after the context normalization", () => {
+    const selectedText = "scale\n  its";
+    const view = renderContext({
+      text: selectedText,
+      selectionSource: { ...source, text: selectedText },
+    });
+
+    expect(readContext(view.container)).toBe(source.sentence);
+    act(() => view.root.unmount());
+  });
+
+  test.each([
+    ["the setting is omitted", { scene: undefined }],
+    ["the setting is off", { scene: { contextAwareTranslate: false } }],
+    ["the source is not a page selection", { selectionSource: null }],
+    [
+      "the source text is stale",
+      { selectionSource: { ...source, text: "operations" } },
+    ],
+    ["the context is blank", { selectionContext: "  " }],
+    [
+      "the context excludes the source",
+      { selectionContext: "Unrelated text." },
+    ],
+    [
+      "the provided context exceeds the existing limit",
+      { selectionContext: `${"x".repeat(1000)} scale` },
+    ],
+    [
+      "the original paragraph was truncated",
+      { selectionSource: { ...source, contextTruncated: true } },
+    ],
+    [
+      "the context comes from a broad page container",
+      { selectionSource: { ...source, contextTagName: "main" } },
+    ],
+    [
+      "the source has no current page URL",
+      { selectionSource: { ...source, url: "" } },
+    ],
+  ])("falls back to ordinary translation when %s", (_case, overrides) => {
+    const view = renderContext(overrides);
+    expect(readContext(view.container)).toBe("");
+    act(() => view.root.unmount());
+  });
+});
+
 describe("TranForm translation service selection", () => {
   beforeEach(() => {
     apiDict.mockReset();
@@ -1027,6 +1250,115 @@ describe("TranForm translation service selection", () => {
         (element) => element.dataset.text
       )
     ).toEqual(["First line Second line", "First line Second line"]);
+
+    act(() => root.unmount());
+  });
+
+  test.each([
+    ["normal", {}],
+    ["popup", { popupStyle: true }],
+    ["playground", { isPlaygound: true }],
+  ])(
+    "passes the effective target and active service to the dictionary and suggestions in the %s layout",
+    async (_layout, layoutProps) => {
+      const { container, root } = renderTranForm({
+        text: "library",
+        enSug: "Youdao",
+        apiSlugs: ["microsoft"],
+        toLang: "ar",
+        transApis: [
+          {
+            apiSlug: "microsoft",
+            apiName: "Microsoft",
+            apiType: "Microsoft",
+          },
+        ],
+        ...layoutProps,
+      });
+      await flushEffects();
+
+      const dictionary = container.querySelector(
+        '[data-testid="default-dict"]'
+      );
+      expect(dictionary.dataset.toLang).toBe("ar");
+      expect(dictionary.dataset.apiSlug).toBe("microsoft");
+      expect(dictionary.dataset.translateVariants).toBe("true");
+
+      const suggestions = container.querySelector(
+        '[data-testid="suggestions"]'
+      );
+      expect(suggestions.dataset.text).toBe("library");
+      expect(suggestions.dataset.enSug).toBe("Youdao");
+      expect(suggestions.dataset.toLang).toBe("ar");
+      expect(suggestions.dataset.apiSlug).toBe("microsoft");
+      expect(suggestions.dataset.translateVariants).toBe("true");
+
+      act(() => root.unmount());
+    }
+  );
+
+  test("updates the dictionary and suggestions when the target language changes", async () => {
+    const { container, root } = renderTranForm({
+      text: "library",
+      enSug: "Youdao",
+      apiSlugs: ["microsoft"],
+      transApis: [
+        {
+          apiSlug: "microsoft",
+          apiName: "Microsoft",
+          apiType: "Microsoft",
+        },
+      ],
+      simpleStyle: false,
+    });
+    await flushEffects();
+
+    act(() => {
+      Simulate.change(container.querySelector('input[name="toLang"]'), {
+        target: { value: "ar" },
+      });
+    });
+    await flushEffects();
+
+    expect(
+      container.querySelector('[data-testid="tran-cont"]').dataset.toLang
+    ).toBe("ar");
+    expect(
+      container.querySelector('[data-testid="default-dict"]').dataset.toLang
+    ).toBe("ar");
+    expect(
+      container.querySelector('[data-testid="suggestions"]').dataset.toLang
+    ).toBe("ar");
+
+    act(() => root.unmount());
+  });
+
+  test("uses the secondary target for the dictionary and suggestions", async () => {
+    tryDetectLang.mockResolvedValue("zh-CN");
+    const { container, root } = renderTranForm({
+      text: "library",
+      enSug: "Youdao",
+      apiSlugs: ["microsoft"],
+      fromLang: "auto",
+      toLang: "zh-CN",
+      toLang2: "ar",
+      translateVariants: false,
+      transApis: [
+        {
+          apiSlug: "microsoft",
+          apiName: "Microsoft",
+          apiType: "Microsoft",
+        },
+      ],
+    });
+    await flushEffects();
+
+    expect(
+      container.querySelector('[data-testid="default-dict"]').dataset.toLang
+    ).toBe("ar");
+    const suggestions = container.querySelector('[data-testid="suggestions"]');
+    expect(suggestions.dataset.toLang).toBe("ar");
+    expect(suggestions.dataset.translateVariants).toBe("false");
 
     act(() => root.unmount());
   });
@@ -1156,6 +1488,7 @@ describe("TranForm translation service selection", () => {
   test("removes stale services and allows changing or clearing valid selections", async () => {
     const { container, root } = renderTranForm({
       apiSlugs: ["removed", "disabled", "google"],
+      enSug: "Youdao",
       transApis: [
         {
           apiSlug: "disabled",
@@ -1175,6 +1508,9 @@ describe("TranForm translation service selection", () => {
         el.getAttribute("data-api-slug")
       );
     expect(resultSlugs()).toEqual(["google"]);
+    expect(
+      container.querySelector('[data-testid="suggestions"]').dataset.apiSlug
+    ).toBe("google");
     const services = await openServices(container);
     expect(services.map((option) => option.getAttribute("data-value"))).toEqual(
       ["google", "openai"]
@@ -1191,6 +1527,9 @@ describe("TranForm translation service selection", () => {
 
     act(() => googleOption.click());
     expect(resultSlugs()).toEqual(["openai"]);
+    expect(
+      container.querySelector('[data-testid="suggestions"]').dataset.apiSlug
+    ).toBe("openai");
 
     act(() => openAiOption.click());
     expect(resultSlugs()).toEqual([]);
@@ -1301,7 +1640,7 @@ describe("TranForm translation service selection", () => {
     expect(container.querySelector('[role="listbox"]')).not.toBeNull();
     expect(
       getComputedStyle(container.querySelector(".MuiPopover-root")).zIndex
-    ).toBe("2147483647");
+    ).toBe("2147483646");
 
     await act(async () => {
       [...document.body.querySelectorAll('[role="option"]')]
@@ -1486,6 +1825,116 @@ describe("TranForm input focus and external text synchronization", () => {
       await Promise.resolve();
     });
     expect(setText).toHaveBeenLastCalledWith("bug");
+    act(() => root.unmount());
+  });
+
+  test("keeps a pasted draft when entering edit mode while text is unchanged", async () => {
+    const setText = jest.fn();
+    const readText = jest.fn().mockResolvedValue("Pasted draft text");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { readText },
+    });
+    const { container, root } = renderTranForm({
+      text: "",
+      setText,
+      transApis: [],
+      simpleStyle: false,
+      autoFocusInput: false,
+      syncExternalTextWhileEditing: true,
+    });
+    await flushEffects();
+
+    const pasteButton = container.querySelector('button[title="paste"]');
+    expect(pasteButton).not.toBeNull();
+    await act(async () => {
+      pasteButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    await flushEffects();
+
+    const sourceInput = container.querySelector(
+      '.kt-translation-source textarea:not([aria-hidden="true"])'
+    );
+    expect(sourceInput.value).toBe("Pasted draft text");
+    expect(setText).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  test("still overwrites an editing draft when external text actually changes", async () => {
+    const setText = jest.fn();
+    const transApis = [];
+    const { container, rerender, root } = renderTranForm({
+      text: "first selection",
+      setText,
+      transApis,
+      simpleStyle: false,
+      autoFocusInput: false,
+      syncExternalTextWhileEditing: true,
+    });
+    await flushEffects();
+
+    const sourceInput = container.querySelector(
+      '.kt-translation-source textarea:not([aria-hidden="true"])'
+    );
+    act(() => sourceInput.focus());
+    await flushEffects();
+
+    // 键入未提交草稿并先断言该草稿在输入框显示
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      ).set;
+      setValue.call(sourceInput, "Uncommitted draft");
+      sourceInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushEffects();
+    expect(sourceInput.value).toBe("Uncommitted draft");
+
+    // 随后重渲染并断言输入框内容被外部文本覆盖为 "next selection"
+    rerender({ text: "next selection" });
+    await flushEffects();
+
+    expect(sourceInput.value).toBe("next selection");
+    act(() => root.unmount());
+  });
+
+  test("overwrites an editing draft with host text when the sync flag flips on while text is unchanged", async () => {
+    const setText = jest.fn();
+    const transApis = [];
+    const { container, rerender, root } = renderTranForm({
+      text: "current selection",
+      setText,
+      transApis,
+      simpleStyle: false,
+      autoFocusInput: false,
+      syncExternalTextWhileEditing: false,
+    });
+    await flushEffects();
+
+    const sourceInput = container.querySelector(
+      '.kt-translation-source textarea:not([aria-hidden="true"])'
+    );
+    act(() => sourceInput.focus());
+    // 用户键入未提交草稿，随后宿主把 syncExternalTextWhileEditing 打开；
+    // text 未变，但选项 false→true 迁移应被视为一次同步触发，把宿主文本
+    // 覆盖到输入框（覆盖草稿）。
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      ).set;
+      setValue.call(sourceInput, "Unsubmitted draft");
+      sourceInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushEffects();
+    expect(sourceInput.value).toBe("Unsubmitted draft");
+    rerender({ syncExternalTextWhileEditing: true });
+    await flushEffects();
+
+    expect(sourceInput.value).toBe("current selection");
+    expect(setText).not.toHaveBeenCalled();
     act(() => root.unmount());
   });
 });
@@ -1827,4 +2276,47 @@ describe("TranForm textarea grip style", () => {
     expect(fieldRoot.style.height).toBe("");
     act(() => root.unmount());
   });
+});
+
+test("collapsing Playground configuration preserves source, settings, and result instances", () => {
+  jest.useFakeTimers();
+  const view = renderTranForm({
+    isPlaygound: true,
+    simpleStyle: false,
+    apiSlugs: ["openai"],
+    enDict: "-",
+    aiDictApiSlug: "-",
+    playgroundConfigHeader: <div data-testid="persistent-header">Header</div>,
+    playgroundConfigExtra: (
+      <input data-testid="extra-setting" defaultValue="temporary terms" />
+    ),
+  });
+  const extra = view.container.querySelector('[data-testid="extra-setting"]');
+  const result = view.container.querySelector('[data-testid="tran-cont"]');
+  const source = view.container.querySelector("textarea");
+  const service = view.container.querySelector('input[name="apiSlugs"]');
+  view.rerender({ playgroundConfigExpanded: false });
+  act(() => jest.advanceTimersByTime(1000));
+  expect(
+    getComputedStyle(
+      view.container.querySelector("#kt-playground-config-content")
+    ).visibility
+  ).toBe("hidden");
+  expect(
+    view.container.querySelector('[data-testid="persistent-header"]')
+  ).not.toBeNull();
+  expect(view.container.querySelector('[data-testid="extra-setting"]')).toBe(
+    extra
+  );
+  expect(view.container.querySelector('[data-testid="tran-cont"]')).toBe(
+    result
+  );
+  expect(view.container.querySelector("textarea")).toBe(source);
+  expect(view.container.querySelector('input[name="apiSlugs"]')).toBe(service);
+  view.rerender({ playgroundConfigExpanded: true });
+  act(() => jest.advanceTimersByTime(1000));
+  expect(extra.value).toBe("temporary terms");
+  act(() => view.root.unmount());
+  view.host.remove();
+  jest.useRealTimers();
 });

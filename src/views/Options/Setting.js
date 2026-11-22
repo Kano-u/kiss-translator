@@ -8,6 +8,8 @@ import MenuItem from "@mui/material/MenuItem";
 import Link from "@mui/material/Link";
 import { useSetting } from "../../hooks/Setting";
 import { useI18n } from "../../hooks/I18n";
+import { supportsApiCapability } from "../../config/serviceSelection";
+import { isApiConfigured } from "../../config/serviceSelection";
 import { useAlert } from "../../hooks/Alert";
 import { isAutoTranslateClipboardSupported, isExt } from "../../libs/client";
 import { browser } from "../../libs/browser";
@@ -51,7 +53,7 @@ import {
 } from "../../config/fab";
 import { sendBgMsg } from "../../libs/msg";
 import { tryClearCaches } from "../../libs/cache";
-import { kissLog, LogLevel } from "../../libs/log";
+import { LogLevel, logger } from "../../libs/log";
 import UploadButton from "./UploadButton";
 import DownloadButton from "./DownloadButton";
 import ValidationInput from "../../hooks/ValidationInput";
@@ -86,7 +88,7 @@ export function ExtCommands() {
           }
         })
         .catch((err) => {
-          console.error("fetch commands error:", err);
+          logger.child("options").error("fetch commands error:", err);
         });
     }
   }, []);
@@ -244,9 +246,6 @@ export default function Settings() {
       case "csplist":
         isExt && sendBgMsg(MSG_UPDATE_CSP, { csplist: value });
         break;
-      case "orilist":
-        isExt && sendBgMsg(MSG_UPDATE_CSP, { orilist: value });
-        break;
       default:
     }
     updateSetting({
@@ -264,12 +263,20 @@ export default function Settings() {
   };
 
   // Resolve the backup schema before merging with the current settings.
+  // FAB preferences live in their own storage key, so restore them separately.
   const handleImport = async (data) => {
     try {
-      const imported = JSON.parse(data);
+      const { fab: importedFab, ...imported } = JSON.parse(data);
       updateSetting({ ...imported, version: getSettingVersion(imported) });
+      if (
+        importedFab &&
+        typeof importedFab === "object" &&
+        !Array.isArray(importedFab)
+      ) {
+        updateFab(importedFab);
+      }
     } catch (err) {
-      kissLog("import setting", err);
+      logger.child("options").error("import setting", err);
     }
   };
 
@@ -324,7 +331,7 @@ export default function Settings() {
         >
           <UploadButton text={i18n("import")} handleImport={handleImport} />
           <DownloadButton
-            handleData={() => JSON.stringify(setting, null, 2)}
+            handleData={() => JSON.stringify({ ...setting, fab }, null, 2)}
             text={i18n("export")}
             fileName={`kiss-setting_v2_${Date.now()}.json`}
           />
@@ -544,6 +551,31 @@ export default function Settings() {
                     {item}
                   </MenuItem>
                 ))}
+                {!OPT_LANGDETECTOR_ALL.includes(langDetector) &&
+                  langDetector !== "-" &&
+                  !(setting.transApis || []).some(
+                    (api) =>
+                      api.apiSlug === langDetector &&
+                      !api.isDisabled &&
+                      isApiConfigured(api) &&
+                      supportsApiCapability(api, "detectLanguage")
+                  ) && (
+                    <MenuItem value={langDetector}>
+                      {i18n("service_configured_unavailable")}
+                    </MenuItem>
+                  )}
+                {(setting.transApis || [])
+                  .filter(
+                    (api) =>
+                      !api.isDisabled &&
+                      isApiConfigured(api) &&
+                      supportsApiCapability(api, "detectLanguage")
+                  )
+                  .map((api) => (
+                    <MenuItem key={api.apiSlug} value={api.apiSlug}>
+                      {api.apiName}
+                    </MenuItem>
+                  ))}
               </TextField>
             </Grid>
             {/* Translate variants of the same language, such as Simplified and Traditional Chinese. */}
@@ -587,6 +619,7 @@ export default function Settings() {
                 name="logLevel"
                 value={logLevel}
                 label={i18n("log_level")}
+                helperText={i18n("diagnostics_console_hint")}
                 onChange={handleChange}
               >
                 {Object.values(LogLevel).map(({ value, name }) => (
@@ -717,7 +750,10 @@ export default function Settings() {
             <TextField
               size="small"
               label={i18n("disabled_orilist")}
-              helperText={i18n("pattern_helper")}
+              helperText={i18n(
+                "plugin_origin_rules_merged",
+                "已启用插件声明的 Origin 地址由宿主另外去重合并，不写入此名单。"
+              )}
               name="orilist"
               value={orilist}
               onChange={handleChange}

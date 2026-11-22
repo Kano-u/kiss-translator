@@ -17,6 +17,8 @@ import {
 } from "./stream";
 import {
   OPT_TRANS_CLAUDE,
+  OPT_TRANS_OPENAI,
+  OPT_TRANS_OPENROUTER,
   OPT_TRANS_EPHONEAI,
   OPT_TRANS_APIMART,
   OPT_TRANS_GEMINI,
@@ -25,6 +27,52 @@ import {
 } from "../config";
 
 describe("createRealtimeStreamParser", () => {
+  test.each(["<br>", "<br/>", "<br />", "<BR >"])(
+    "keeps LINE prefixes stable across every split of %s",
+    (tag) => {
+      const wire = `0 | First${tag}${tag} Second\n1 | Third${tag} Fourth`;
+      const chunkings = Array.from({ length: wire.length - 1 }, (_, i) => [
+        wire.slice(0, i + 1),
+        wire.slice(i + 1),
+      ]);
+      chunkings.push([...wire]);
+      for (const chunks of chunkings) {
+        const parser = createRealtimeStreamParser();
+        const previous = new Map();
+        for (const chunk of chunks) {
+          for (const { id, partialText } of parser.write(chunk)) {
+            expect(partialText.startsWith(previous.get(id) || "")).toBe(true);
+            previous.set(id, partialText);
+          }
+        }
+        expect(previous.get(0)).toBe("First\n\n Second");
+        expect(previous.get(1)).toBe("Third\n Fourth");
+      }
+    }
+  );
+
+  test("releases LINE suffixes that turn out not to be break tags", () => {
+    const parser = createRealtimeStreamParser();
+    expect(parser.write("0 | First <br")).toEqual([
+      { id: 0, partialText: "First ", isComplete: false },
+    ]);
+    expect(parser.write("oken> <")).toEqual([
+      { id: 0, partialText: "First <broken> ", isComplete: false },
+    ]);
+    expect(parser.write(" 3")).toEqual([
+      { id: 0, partialText: "First <broken> < 3", isComplete: false },
+    ]);
+  });
+
+  test("preserves incomplete break tags on completed lines and in the raw buffer", () => {
+    const parser = createRealtimeStreamParser();
+    expect(parser.write("0 | First<br\n1 | Second<br /")).toEqual([
+      { id: 0, partialText: "First<br", isComplete: true },
+      { id: 1, partialText: "Second", isComplete: false },
+    ]);
+    expect(parser.getBuffer()).toBe("0 | First<br\n1 | Second<br /");
+  });
+
   test("streams partial text from wrapped JSON objects without duplicates", () => {
     const parser = createRealtimeStreamParser();
 
@@ -108,6 +156,40 @@ describe("createSSEParser", () => {
 });
 
 describe("getStreamDelta", () => {
+  test.each([OPT_TRANS_OPENAI, OPT_TRANS_OPENROUTER])(
+    "turns %s mid-stream errors into terminal fallback errors",
+    (apiType) => {
+      expect(
+        getStreamDelta(
+          { choices: [{ delta: { content: "partial" } }] },
+          apiType
+        )
+      ).toBe("partial");
+      expect(() =>
+        getStreamDelta(
+          { error: { message: "Provider unavailable", code: 503 } },
+          apiType
+        )
+      ).toThrow(
+        expect.objectContaining({
+          message: "Provider unavailable",
+          isAIStreamTerminal: true,
+        })
+      );
+    }
+  );
+
+  test("uses a fallback message for OpenAI-compatible errors without a message", () => {
+    expect(() =>
+      getStreamDelta({ error: { code: 500 } }, OPT_TRANS_OPENAI)
+    ).toThrow(
+      expect.objectContaining({
+        message: "OpenAI-compatible stream failed",
+        isAIStreamTerminal: true,
+      })
+    );
+  });
+
   test("extracts ePhoneAI as an OpenAI-compatible stream", () => {
     const chunk = {
       choices: [{ delta: { content: "hello" } }],
@@ -198,6 +280,48 @@ describe("getStreamDelta", () => {
     ).toThrow("bad request");
   });
 
+  test("turns Gemini generateContent mid-stream errors into terminal fallback errors", () => {
+    expect(
+      getStreamDelta(
+        {
+          candidates: [{ content: { parts: [{ text: "partial" }] } }],
+        },
+        OPT_TRANS_GEMINI
+      )
+    ).toBe("partial");
+    expect(() =>
+      getStreamDelta(
+        {
+          error: {
+            code: 503,
+            message: "The model is overloaded. Please try again later.",
+            status: "UNAVAILABLE",
+          },
+        },
+        OPT_TRANS_GEMINI
+      )
+    ).toThrow(
+      expect.objectContaining({
+        message: "The model is overloaded. Please try again later.",
+        isAIStreamTerminal: true,
+      })
+    );
+  });
+
+  test("uses a fallback message for Gemini generateContent errors without a message", () => {
+    expect(() =>
+      getStreamDelta(
+        { error: { code: 500, status: "INTERNAL" } },
+        OPT_TRANS_GEMINI
+      )
+    ).toThrow(
+      expect.objectContaining({
+        message: "Gemini stream failed",
+        isAIStreamTerminal: true,
+      })
+    );
+  });
+
   test("extracts only text deltas from Claude content_block_delta events", () => {
     expect(
       getStreamDelta(
@@ -224,6 +348,23 @@ describe("getStreamDelta", () => {
       ""
     );
     expect(getStreamDelta({ type: "message_stop" }, OPT_TRANS_CLAUDE)).toBe("");
+  });
+
+  test("turns Claude stream error events into fallback errors", () => {
+    let error;
+    try {
+      getStreamDelta(
+        {
+          type: "error",
+          error: { type: "overloaded_error", message: "Overloaded" },
+        },
+        OPT_TRANS_CLAUDE
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error?.message).toBe("Overloaded");
+    expect(error?.isAIStreamTerminal).toBe(true);
   });
 });
 

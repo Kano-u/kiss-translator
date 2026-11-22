@@ -1,3 +1,4 @@
+import { supportsTouch } from "../../libs/touchCapability";
 import TouchTranslateControl from "../../components/TouchTranslateControl";
 import {
   useCallback,
@@ -11,7 +12,6 @@ import ArrowDropDownRoundedIcon from "@mui/icons-material/ArrowDropDownRounded";
 import BookmarkAddRoundedIcon from "@mui/icons-material/BookmarkAddRounded";
 import BlockRoundedIcon from "@mui/icons-material/BlockRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
-import DeleteSweepRoundedIcon from "@mui/icons-material/DeleteSweepRounded";
 import DoNotDisturbOnRoundedIcon from "@mui/icons-material/DoNotDisturbOnRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
@@ -47,8 +47,7 @@ import {
 } from "../../config";
 import { saveRule } from "../../libs/rules";
 import { getRulesWithDefault } from "../../libs/storage";
-import { tryClearCaches } from "../../libs/cache";
-import { kissLog } from "../../libs/log";
+import { logger } from "../../libs/log";
 import { getDomainOptions } from "../../libs/url";
 import {
   getCompactStylePreviewCode,
@@ -63,9 +62,9 @@ import CompactLanguageSelect from "./CompactLanguageSelect";
 import PopupStylePreview from "./PopupStylePreview";
 import PopupMenu from "./PopupMenu";
 import GlobalFeatures from "./GlobalFeatures";
+import BottomActions from "./BottomActions";
 import { queryPopupData } from "./loadData";
 import { useConfirmedPopupUpdate } from "./useConfirmedPopupUpdate";
-import { REVIEW_URL, SUPPORT_URL } from "./supportLinks";
 import { getEnabledApis, resolveApiSelection } from "../../libs/apiSelection";
 
 const isTouchAction = (action) =>
@@ -144,7 +143,6 @@ export default function PopupCont({
   rule,
   setting,
   setRule,
-  handleOpenSetting,
   processActions,
   targetTab,
   documentInfo,
@@ -166,7 +164,6 @@ export default function PopupCont({
   const [savedPatterns, setSavedPatterns] = useState([]);
   const [openMenu, setOpenMenu] = useState(null);
   const [saveStatus, setSaveStatus] = useState("idle");
-  const [cacheStatus, setCacheStatus] = useState("idle");
   const [editorOpening, setEditorOpening] = useState(false);
   const [editorError, setEditorError] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -181,7 +178,6 @@ export default function PopupCont({
   const translationTogglePendingRef = useRef(false);
   const savePendingRef = useRef(false);
   const blacklistPendingRef = useRef(false);
-  const cachePendingRef = useRef(false);
   const editorPendingRef = useRef(false);
   const ruleUpdatePendingRef = useRef(0);
   const ruleRef = useRef(rule);
@@ -242,7 +238,9 @@ export default function PopupCont({
             ]),
           ]);
       })
-      .catch((error) => kissLog("read saved popup rules", error));
+      .catch((error) =>
+        logger.child("popup").warn("read saved popup rules", error)
+      );
     return () => {
       active = false;
     };
@@ -301,7 +299,7 @@ export default function PopupCont({
   ]);
   const showActionError = useCallback(
     (error) => {
-      kissLog("update popup page state", error);
+      logger.child("popup").info("update popup page state", error);
       if (!activeRef.current) return;
       setActionError(i18n("popup_action_failed"));
       resetLater("action", () => setActionError(""));
@@ -581,7 +579,7 @@ export default function PopupCont({
         );
       } catch (error) {
         if (!activeRef.current) return;
-        kissLog("toggle translation", error);
+        logger.child("popup").error("toggle translation", error);
         setRule((previous) => ({ ...previous, transOpen: previousTransOpen }));
         setTranslationBusy(false);
         setTranslationError(true);
@@ -618,7 +616,7 @@ export default function PopupCont({
     } catch (error) {
       if (activeRef.current) {
         setEditorError(true);
-        kissLog("open popup rule editor", error);
+        logger.child("popup").error("open popup rule editor", error);
         resetLater("editor", () => setEditorError(false));
       }
     } finally {
@@ -626,21 +624,6 @@ export default function PopupCont({
       if (activeRef.current) setEditorOpening(false);
     }
   }, [canEditRule, processActions, sendPageMessage, resetLater]);
-  const handleClearCache = useCallback(async () => {
-    if (cachePendingRef.current || cacheStatus === "done") return;
-    cachePendingRef.current = true;
-    setCacheStatus("clearing");
-    let cleared = false;
-    try {
-      cleared = await tryClearCaches();
-    } catch (error) {
-      kissLog("clear popup cache", error);
-    }
-    cachePendingRef.current = false;
-    if (!activeRef.current) return;
-    setCacheStatus(cleared ? "done" : "error");
-    resetLater("cache", () => setCacheStatus("idle"));
-  }, [cacheStatus, resetLater]);
   const handleSaveRule = useCallback(async () => {
     if (
       !selectedDomain ||
@@ -665,7 +648,7 @@ export default function PopupCont({
       ]);
       setSaveStatus("saved");
     } catch (error) {
-      kissLog("save popup rule", error);
+      logger.child("popup").error("save popup rule", error);
       if (activeRef.current) setSaveStatus("error");
     } finally {
       savePendingRef.current = false;
@@ -688,7 +671,7 @@ export default function PopupCont({
         setSelectedDomain(options[0] || "");
         setFavicon(tab.favIconUrl || "");
       } catch (error) {
-        kissLog("get popup domain options", error);
+        logger.child("popup").info("get popup domain options", error);
       }
     })();
     return () => {
@@ -726,7 +709,7 @@ export default function PopupCont({
       documentInfo?.token,
       apiSlug,
       resolved.apiSlug,
-      configuredApis.map((api) => [api.apiSlug, api.isDisabled, api.sortOrder]),
+      enabledApiSignature(configuredApis),
     ]);
     if (serviceFallbackAttemptRef.current === attempt) return;
     serviceFallbackAttemptRef.current = attempt;
@@ -1138,79 +1121,91 @@ export default function PopupCont({
             />
           </button>
         ))}
-        {canEditRule || isDisabledPage ? (
+        <div
+          className={`kt-popup-rule-actions${supportsTouch() && !blockedControls ? " kt-popup-rule-actions--touch" : ""}`}
+        >
+          {canEditRule || isDisabledPage ? (
+            <button
+              type="button"
+              className="kt-popup-editor-button"
+              title={i18n(
+                editorOpening
+                  ? "popup_editor_opening"
+                  : editorError
+                    ? "popup_editor_failed"
+                    : "popup_edit_rule"
+              )}
+              aria-busy={editorOpening}
+              data-error={editorError}
+              disabled={blockedControls || editorOpening}
+              onClick={() => void handleOpenRuleEditor()}
+            >
+              <span>
+                {i18n(
+                  editorOpening
+                    ? "popup_editor_opening"
+                    : editorError
+                      ? "popup_editor_failed"
+                      : "popup_edit_rule"
+                )}
+              </span>
+              {editorOpening ? (
+                <OpenInNewRoundedIcon aria-hidden="true" />
+              ) : (
+                <HighlightAltRoundedIcon aria-hidden="true" />
+              )}
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
-            className="kt-popup-editor-button"
-            aria-busy={editorOpening}
-            data-error={editorError}
-            disabled={blockedControls || editorOpening}
-            onClick={() => void handleOpenRuleEditor()}
+            className={`kt-popup-save-button${saveStatus === "error" ? " kt-popup-save-button--error" : dirtyFields.length ? " kt-popup-save-button--dirty" : saved ? " kt-popup-save-button--saved" : ""}`}
+            disabled={
+              blockedControls ||
+              !selectedDomain ||
+              saveStatus === "saving" ||
+              Boolean(ruleUpdatePending) ||
+              translationTogglePending ||
+              (saved && saveStatus !== "error")
+            }
+            aria-busy={saveStatus === "saving"}
+            data-dirty-count={dirtyFields.length}
+            data-save-status={saveStatus}
+            title={(dirtyFields.length
+              ? i18n("popup_save_changes_hint").replace(
+                  "{fields}",
+                  dirtyFields
+                    .map((name) => fieldLabels[name])
+                    .join(i18n("popup_list_separator"))
+                )
+              : i18n("popup_save_site_hint")
+            ).replace("{domain}", selectedDomain)}
+            onClick={() => void handleSaveRule()}
           >
-            {i18n(
-              editorOpening
-                ? "popup_editor_opening"
-                : editorError
-                  ? "popup_editor_failed"
-                  : "popup_edit_rule"
-            )}
-            {editorOpening ? (
-              <OpenInNewRoundedIcon aria-hidden="true" />
-            ) : (
-              <HighlightAltRoundedIcon aria-hidden="true" />
-            )}
+            <SaveIcon aria-hidden="true" />
+            <span>{saveLabel}</span>
           </button>
-        ) : (
-          <span />
-        )}
-        <button
-          type="button"
-          className={`kt-popup-save-button${saveStatus === "error" ? " kt-popup-save-button--error" : dirtyFields.length ? " kt-popup-save-button--dirty" : saved ? " kt-popup-save-button--saved" : ""}`}
-          disabled={
-            blockedControls ||
-            !selectedDomain ||
-            saveStatus === "saving" ||
-            Boolean(ruleUpdatePending) ||
-            translationTogglePending ||
-            (saved && saveStatus !== "error")
-          }
-          aria-busy={saveStatus === "saving"}
-          data-dirty-count={dirtyFields.length}
-          data-save-status={saveStatus}
-          title={(dirtyFields.length
-            ? i18n("popup_save_changes_hint").replace(
-                "{fields}",
-                dirtyFields
-                  .map((name) => fieldLabels[name])
-                  .join(i18n("popup_list_separator"))
-              )
-            : i18n("popup_save_site_hint")
-          ).replace("{domain}", selectedDomain)}
-          onClick={() => void handleSaveRule()}
-        >
-          <SaveIcon aria-hidden="true" />
-          {saveLabel}
-        </button>
+          {!blockedControls && (
+            <TouchTranslateControl
+              processActions={dispatchTouchAction}
+              inlineFeedback
+              compact
+            />
+          )}
+        </div>
       </div>
-      {!isContent && (
-        <GlobalFeatures
-          setting={setting}
-          capabilities={capabilities}
-          processActions={processActions}
-          targetTab={targetTab}
-          documentInfo={documentInfo}
-          isDisabledPage={isDisabledPage}
-          isVisible={isVisible}
-          onPageUnavailable={onPageUnavailable}
-        />
-      )}
-      {!blockedControls && (
-        <TouchTranslateControl
-          processActions={dispatchTouchAction}
-          inlineFeedback
-        />
-      )}
-      <div className="kt-popup-bottom-actions">
+      <GlobalFeatures
+        setting={setting}
+        capabilities={capabilities}
+        processActions={processActions}
+        targetTab={targetTab}
+        documentInfo={documentInfo}
+        isDisabledPage={isDisabledPage}
+        isVisible={isVisible}
+        onPageUnavailable={onPageUnavailable}
+      />
+      <BottomActions>
         {!isInCurrentBlacklist && (
           <button
             type="button"
@@ -1222,53 +1217,11 @@ export default function PopupCont({
             {i18n("popup_disable_site")}
           </button>
         )}
-        <button
-          type="button"
-          className="kt-popup-cache-button"
-          data-status={cacheStatus}
-          disabled={cacheStatus === "clearing" || cacheStatus === "done"}
-          onClick={() => void handleClearCache()}
-        >
-          {cacheStatus === "done" ? (
-            <CheckRoundedIcon aria-hidden="true" />
-          ) : (
-            <DeleteSweepRoundedIcon aria-hidden="true" />
-          )}
-          {i18n(
-            cacheStatus === "done"
-              ? "popup_cache_cleared"
-              : cacheStatus === "error"
-                ? "popup_cache_failed"
-                : "clear_cache"
-          )}
-        </button>
-        <span className="kt-popup-version">
-          v{process.env.REACT_APP_VERSION}
-        </span>
-      </div>
+      </BottomActions>
       {actionError && (
         <span className="kt-popup-action-error" role="status">
           {actionError}
         </span>
-      )}
-      {isContent && (
-        <>
-          <button
-            type="button"
-            className="kt-popup-all-settings"
-            onClick={handleOpenSetting}
-          >
-            {i18n("popup_all_settings")}
-          </button>
-          <div className="kt-popup-support">
-            <a href={REVIEW_URL} target="_blank" rel="noopener noreferrer">
-              {i18n("comment_support")}
-            </a>
-            <a href={SUPPORT_URL} target="_blank" rel="noopener noreferrer">
-              {i18n("appreciate_support")}
-            </a>
-          </div>
-        </>
       )}
       <PopupMenu
         {...menuProps("pattern")}

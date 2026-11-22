@@ -1,6 +1,4 @@
-import { run } from "./common";
-import { runDoubaoDiag } from "./doubao-diag";
-import { ensureDoubaoApis } from "./libs/storage";
+import { isHtmlDocument } from "./libs/htmlDocument";
 import { readStoredCookie, writeStoredCookie } from "./libs/gm-cookie";
 
 const DOUBAO_HOST = "www.doubao.com";
@@ -27,18 +25,17 @@ const registerDoubaoCookieMenu = () => {
   register("设置豆包 Cookie", promptDoubaoCookie);
 };
 
-// 启动前端翻译流程，并传入 isUserscript = true 标识为油猴脚本模式运行
-// 豆包接口来自本仓库的改动，先补进存储设置，再用油猴脚本模式启动前端翻译流程
-// 临时：URL 带 #doubao-diag 时只跑豆包自检，用于定位手机端接口不通的原因
-if (window.location.hash === "#doubao-diag") {
-  runDoubaoDiag();
-} else if (window.location.hash === "#doubao-cookie") {
-  promptDoubaoCookie();
-} else if (window.location.hash.startsWith("#doubao-cookie=")) {
-  saveDoubaoCookie(
-    decodeURIComponent(window.location.hash.slice("#doubao-cookie=".length))
-  );
-} else {
-  registerDoubaoCookieMenu();
-  ensureDoubaoApis().finally(() => run(true));
+// SVG/XML 等非 HTML 文档直接跳过，避免 react-dom 等依赖在求值阶段崩溃
+// 使用 require 延迟求值依赖（静态 import 会被提升，无法被条件判断拦截）
+if (isHtmlDocument(document)) {
+  const hash = window.location.hash;
+  if (hash === "#doubao-cookie") {
+    promptDoubaoCookie();
+  } else if (hash.startsWith("#doubao-cookie=")) {
+    saveDoubaoCookie(decodeURIComponent(hash.slice("#doubao-cookie=".length)));
+  } else {
+    registerDoubaoCookieMenu();
+    // 启动前端翻译流程，并传入 isUserscript = true 标识为油猴脚本模式运行
+    require("./common").run(true);
+  }
 }

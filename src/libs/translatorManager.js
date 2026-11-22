@@ -1,6 +1,4 @@
 import { supportsTouch } from "./touchCapability";
-import ShadowDomManager from "./shadowDomManager";
-import { TouchTranslateStatus } from "../components/TouchTranslateControl";
 import { isInBlacklist } from "./blacklist";
 import {
   MSG_TOUCH_TRANSLATE_MODE_SET,
@@ -11,7 +9,8 @@ import { Translator } from "./translator";
 import { InputTranslator } from "./inputTranslate";
 import { TransboxManager } from "./tranbox";
 import { shortcutRegister } from "./shortcut";
-import { sendIframeMsg } from "./iframe";
+import { sendIframeMsg, sendTopMsg } from "./iframe";
+import { frameRulePatch, readPageMessage } from "./pageMessages";
 import {
   EVENT_KISS_INNER,
   EVENT_KISS_TRANSLATOR,
@@ -23,6 +22,7 @@ import { touchTapListener } from "./touch";
 import { PopupManager } from "./popupManager";
 import { FabManager } from "./fabManager";
 import { RuleEditorManager } from "./ruleEditorManager";
+import { ImageTranslateManager } from "./imageTranslate/imageTranslateManager";
 import {
   OPT_SHORTCUT_TRANSLATE,
   OPT_SHORTCUT_TRANSONLY,
@@ -45,7 +45,11 @@ import {
 import { logger } from "./log";
 import { getPopupDocumentIdentity } from "./popupDocument";
 import { isSameStorageValue } from "./storageEquality";
-import { MSG_GET_FRAME_ID, MSG_VALIDATE_DOCUMENT } from "../config/msg";
+import {
+  MSG_GET_FRAME_ID,
+  MSG_VALIDATE_DOCUMENT,
+  MSG_IMAGE_SCREENSHOT,
+} from "../config/msg";
 
 /**
  * 前台翻译业务的总生命周期管理器。
@@ -58,7 +62,6 @@ import { MSG_GET_FRAME_ID, MSG_VALIDATE_DOCUMENT } from "../config/msg";
 export default class TranslatorManager {
   // 全局注册项的清理句柄；这些只随 start/stop 注册，restart 时不重复注册。
   #touchMode = "off";
-  #touchStatus = null;
   #clearShortcuts = [];
   #menuCommandIds = [];
   #clearTouchListeners = [];
@@ -106,6 +109,7 @@ export default class TranslatorManager {
   _popupManager = null;
   _fabManager = null;
   _ruleEditorManager = null;
+  _imageTranslateManager = null;
 
   /**
    * 保存启动参数并绑定全局 handler。
@@ -124,6 +128,11 @@ export default class TranslatorManager {
     transboxOnly = false,
   }) {
     this.#setting = this.#cloneConfig(setting);
+    const touchMode = setting?.mouseHoverSetting?.touchMode;
+    this.#touchMode =
+      supportsTouch() && ["tap", "swipe"].includes(touchMode)
+        ? touchMode
+        : "off";
     this.#rule = this.#cloneConfig(rule);
     this.#fabConfig = this.#cloneConfig(fabConfig);
     this.#favWords = this.#cloneConfig(favWords);
@@ -147,7 +156,9 @@ export default class TranslatorManager {
    */
   start() {
     if (this.#isActive) {
-      logger.info("TranslatorManager is already started.");
+      logger
+        .child("translator-manager")
+        .debug("TranslatorManager is already started.");
       return;
     }
 
@@ -159,16 +170,18 @@ export default class TranslatorManager {
       this.#setupTouchOperations();
     }
 
-    if (!this.#transboxOnly && !this.#isIframe && this.#isUserscript) {
+    if (!this.#transboxOnly && this.#isUserscript) {
       this.#registerShortcuts();
-      this.#registerMenus();
+      if (!this.#isIframe) {
+        this.#registerMenus();
+      }
     }
 
     if (!this.#transboxOnly) {
       this.#setupSpaListeners();
     }
     this.#isActive = true;
-    logger.info("TranslatorManager started.");
+    logger.child("translator-manager").info("TranslatorManager started.");
   }
 
   /**
@@ -180,7 +193,9 @@ export default class TranslatorManager {
    */
   restart(reason = "spa-navigation") {
     if (!this.#isActive) {
-      logger.info("TranslatorManager is not running.");
+      logger
+        .child("translator-manager")
+        .debug("TranslatorManager is not running.");
       return;
     }
     this.#storageRevision += 1;
@@ -196,7 +211,9 @@ export default class TranslatorManager {
 
     this.#createRuntimeModules();
     this.#refreshDocumentElementObserver();
-    logger.info(`TranslatorManager restarted: ${reason}`);
+    logger
+      .child("translator-manager")
+      .debug("TranslatorManager restarted:", reason);
   }
 
   /**
@@ -207,7 +224,9 @@ export default class TranslatorManager {
    */
   stop() {
     if (!this.#isActive) {
-      logger.info("TranslatorManager is not running.");
+      logger
+        .child("translator-manager")
+        .debug("TranslatorManager is not running.");
       return;
     }
     this.#storageRevision += 1;
@@ -243,7 +262,7 @@ export default class TranslatorManager {
 
     this.#destroyRuntimeModules();
     this.#isActive = false;
-    logger.info("TranslatorManager stopped.");
+    logger.child("translator-manager").info("TranslatorManager stopped.");
   }
 
   /**
@@ -254,9 +273,10 @@ export default class TranslatorManager {
    */
   #createRuntimeModules() {
     if (this.#transboxOnly) {
-      this._transboxManager = new TransboxManager(
-        this.#cloneConfig(this.#setting)
-      );
+      this._transboxManager = new TransboxManager({
+        ...this.#cloneConfig(this.#setting),
+        rule: this.#cloneConfig(this.#rule),
+      });
       return;
     }
 
@@ -270,19 +290,13 @@ export default class TranslatorManager {
 
     this.#touchMode = this._translator.setTouchMode?.(this.#touchMode) || "off";
 
-    this._transboxManager = new TransboxManager(
-      this.#cloneConfig(this.#setting)
-    );
+    this._transboxManager = new TransboxManager({
+      ...this.#cloneConfig(this.#setting),
+      rule: this.#cloneConfig(this.#rule),
+    });
 
     // Frames keep page, selection, and hover translation, but no top-level UI.
     if (!this.#isIframe) {
-      this.#touchStatus = new ShadowDomManager({
-        id: "kiss-touch-status",
-        className: "notranslate",
-        reactComponent: TouchTranslateStatus,
-        props: { processActions: this.#processActions.bind(this) },
-      });
-      this.#touchStatus.show();
       this._inputTranslator = new InputTranslator(
         this.#cloneConfig(this.#setting)
       );
@@ -308,6 +322,19 @@ export default class TranslatorManager {
         processActions: this.#processActions.bind(this),
         fabConfig: this.#cloneConfig(this.#fabConfig),
         getSelectionEnabled: () => Boolean(this._transboxManager?.isEnabled()),
+        onVisibilityChange: (isHide) => {
+          // Persist the confirmed page preference across SPA runtime recreation.
+          this.#fabConfig = { ...this.#fabConfig, isHide };
+        },
+      });
+      this._imageTranslateManager = new ImageTranslateManager({
+        setting: this.#cloneConfig(this.#setting),
+        rule: this.#cloneConfig(this.#rule),
+        isIframe: this.#isIframe,
+        onScreenshotSessionChange: (active) => {
+          if (active) this._fabManager?.suspend();
+          else this._fabManager?.resume();
+        },
       });
     }
   }
@@ -319,11 +346,10 @@ export default class TranslatorManager {
    * restart 只调用本方法，避免重复注册全局入口。
    */
   #destroyRuntimeModules() {
-    this.#touchStatus?.destroy();
-    this.#touchStatus = null;
     this._ruleEditorManager?.destroy();
     this._ruleEditorManager = null;
     this._popupManager?.destroy();
+    this._imageTranslateManager?.destroy();
     this._fabManager?.destroy();
     this._transboxManager?.disable();
     this._inputTranslator?.disable();
@@ -334,6 +360,7 @@ export default class TranslatorManager {
     this._inputTranslator = null;
     this._popupManager = null;
     this._fabManager = null;
+    this._imageTranslateManager = null;
   }
 
   /**
@@ -348,7 +375,9 @@ export default class TranslatorManager {
       try {
         return globalThis.structuredClone(value);
       } catch (err) {
-        logger.debug("structuredClone failed, using JSON clone.", err);
+        logger
+          .child("translator-manager")
+          .debug("structuredClone failed, using JSON clone.", err);
       }
     }
     return JSON.parse(JSON.stringify(value));
@@ -586,7 +615,9 @@ export default class TranslatorManager {
 
       this._translator?.rescan();
       this.#notifyTouchState();
-      logger.info(`TranslatorManager rescanned: ${refreshReason}`);
+      logger
+        .child("translator-manager")
+        .debug("TranslatorManager rescanned:", refreshReason);
     }, 0);
   }
 
@@ -664,7 +695,11 @@ export default class TranslatorManager {
           "local"
         );
       })
-      .catch((error) => logger.debug("Read current API settings", error));
+      .catch((error) =>
+        logger
+          .child("translator-manager")
+          .debug("Read current API settings", error)
+      );
   }
 
   #handleStorageChange(changes, areaName) {
@@ -698,6 +733,7 @@ export default class TranslatorManager {
     ) {
       return;
     }
+    this._imageTranslateManager?.updateSetting(setting);
     if (isSameStorageValue(setting.transApis, this.#setting?.transApis)) {
       return;
     }
@@ -752,17 +788,33 @@ export default class TranslatorManager {
 
   /**
    * 处理同窗口 CustomEvent 通信。
+   * 网页公开接口只接收固定动作及其必要参数。
    */
   #handleWindowMessage(event) {
-    logger.debug("handle window message:", event);
-    this.#processActions(event.detail);
+    this.#handlePageMessage(event, false);
   }
 
   /**
    * 处理 iframe 或页面内 postMessage 通信。
+   * 跨窗口消息始终不可信，只同步 UI 状态和有限的面板规则字段。
    */
   #handleInnerMessage(event) {
-    this.#processActions(event.data);
+    this.#handlePageMessage(event, true);
+  }
+
+  #handlePageMessage(event, isFrame) {
+    let message;
+    try {
+      message = readPageMessage(
+        isFrame ? event.data : event.detail,
+        isFrame,
+        this.#setting
+      );
+    } catch (_error) {
+      // Page-owned getters and proxies may throw while being read.
+      return;
+    }
+    if (message) this.#processActions(message);
   }
 
   /**
@@ -845,29 +897,41 @@ export default class TranslatorManager {
 
   /**
    * 注册页面级快捷键，并保存每个快捷键的清理函数。
+   *
+   * 键盘事件只会到达获得焦点的文档。Userscript 没有 background 统一分发，
+   * 所以子 iframe 也要注册快捷键，并把动作交给顶层页面；顶层页面执行后
+   * 再逐层广播给所有 iframe。子 iframe 不在本地执行，避免广播回来时重复切换。
    */
   #registerShortcuts() {
     const { shortcuts, tranboxSetting } = this._translator.setting;
+    const run = this.#isIframe
+      ? (action) => sendTopMsg(action)
+      : (action) => this.#processActions({ action });
     this.#clearShortcuts = [
       shortcutRegister(shortcuts[OPT_SHORTCUT_TRANSLATE], () =>
-        this.#processActions({ action: MSG_TRANS_TOGGLE })
+        run(MSG_TRANS_TOGGLE)
       ),
       shortcutRegister(shortcuts[OPT_SHORTCUT_TRANSONLY], () =>
-        this.#processActions({ action: MSG_TRANS_TOGGLE_ONLY })
+        run(MSG_TRANS_TOGGLE_ONLY)
       ),
       shortcutRegister(shortcuts[OPT_SHORTCUT_STYLE], () =>
-        this.#processActions({ action: MSG_TRANS_TOGGLE_STYLE })
+        run(MSG_TRANS_TOGGLE_STYLE)
       ),
       shortcutRegister(shortcuts[OPT_SHORTCUT_POPUP], () =>
-        this.#processActions({ action: MSG_POPUP_TOGGLE })
-      ),
-      shortcutRegister(shortcuts[OPT_SHORTCUT_SETTING], () =>
-        window.open(process.env.REACT_APP_OPTIONSPAGE, "_blank")
+        run(MSG_POPUP_TOGGLE)
       ),
       shortcutRegister(tranboxSetting?.tranboxShortcut, () =>
-        this.#processActions({ action: MSG_TRANSBOX_TOGGLE })
+        run(MSG_TRANSBOX_TOGGLE)
       ),
     ];
+    // 设置页只从顶层页面打开：沙箱 iframe 可能禁止弹出新窗口。
+    if (!this.#isIframe) {
+      this.#clearShortcuts.push(
+        shortcutRegister(shortcuts[OPT_SHORTCUT_SETTING], () =>
+          window.open(process.env.REACT_APP_OPTIONSPAGE, "_blank")
+        )
+      );
+    }
   }
 
   /**
@@ -958,9 +1022,18 @@ export default class TranslatorManager {
     if (action === MSG_TOUCH_TRANSLATE_MODE_SET) {
       if (
         (!this._ruleEditorManager?.session || args?.mode === "off") &&
-        ["off", "tap", "swipe"].includes(args?.mode)
+        ["off", "tap", "swipe"].includes(args?.mode) &&
+        (args.direction === undefined ||
+          ["left", "right"].includes(args.direction))
       ) {
-        this.#touchMode = this._translator?.setTouchMode(args.mode) || "off";
+        this.#touchMode =
+          (args.direction === undefined
+            ? this._translator?.setTouchMode(args.mode)
+            : this._translator?.setTouchMode(args.mode, args.direction)) ||
+          "off";
+        // Saved modes also start in child frames, which have no status bar.
+        // Relay off even for extension commands so their controls can stop them.
+        if (args.mode === "off") sendIframeMsg(action, { mode: "off" });
       }
       const touchTranslate = this.#getTouchState();
       this.#notifyTouchState();
@@ -1020,10 +1093,16 @@ export default class TranslatorManager {
       action !== MSG_POPUP_TOGGLE &&
       action !== MSG_TRANS_GETRULE
     ) {
-      sendIframeMsg(action, args);
+      if (action === MSG_TRANS_PUTRULE) {
+        const patch = frameRulePatch(args, this.#setting, true);
+        if (patch) sendIframeMsg(action, patch);
+      } else {
+        const message = readPageMessage({ action, args }, true, this.#setting);
+        if (message) sendIframeMsg(message.action, message.args);
+      }
     }
 
-    logger.debug("process action:", action, args);
+    logger.child("translator-manager").debug("process action:", action, args);
 
     switch (action) {
       case MSG_TRANS_TOGGLE:
@@ -1045,6 +1124,9 @@ export default class TranslatorManager {
         break;
       case MSG_TRANS_PUTRULE:
         this._translator?.updateRule(args);
+        this.#rule = this.#cloneConfig(this._translator.rule);
+        this._imageTranslateManager?.updateRule(args);
+        this._transboxManager?.update({ rule: this.#cloneConfig(this.#rule) });
         break;
       case MSG_OPEN_TRANBOX:
         document.dispatchEvent(
@@ -1055,6 +1137,9 @@ export default class TranslatorManager {
         break;
       case MSG_POPUP_TOGGLE:
         this._popupManager?.toggle();
+        break;
+      case MSG_IMAGE_SCREENSHOT:
+        this._imageTranslateManager?.startScreenshot();
         break;
       case MSG_TRANSBOX_TOGGLE:
         if (typeof args?.enabled === "boolean") {
@@ -1111,7 +1196,9 @@ export default class TranslatorManager {
         this._inputTranslator?.handleTranslate();
         break;
       default:
-        logger.info(`Message action is unavailable: ${action}`);
+        logger
+          .child("translator-manager")
+          .info("Message action is unavailable:", action);
         return { error: `Message action is unavailable: ${action}` };
     }
     return this.#getRuntimeResponse();

@@ -58,16 +58,3 @@ export const resolveCookieHeader = async (url) => {
     return "";
   }
 };
-
-export const inspectCookieSources = async (url) => {
-  const host = new URL(url).hostname;
-  const stored = await readStoredCookie(host);
-  const engine = await readEngineCookies(url);
-  const names = (cookie) =>
-    cookie ? cookie.split(";").map((item) => item.split("=")[0].trim()) : [];
-  return {
-    engineApi: typeof readGm("cookie")?.list === "function",
-    engineNames: names(engine),
-    storedNames: names(stored),
-  };
-};

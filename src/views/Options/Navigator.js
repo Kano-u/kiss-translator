@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import ApiRoundedIcon from "@mui/icons-material/ApiRounded";
 import BookmarksRoundedIcon from "@mui/icons-material/BookmarksRounded";
 import BugReportRoundedIcon from "@mui/icons-material/BugReportRounded";
@@ -13,24 +13,46 @@ import PaletteRoundedIcon from "@mui/icons-material/PaletteRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
 import SubtitlesRoundedIcon from "@mui/icons-material/SubtitlesRounded";
+import ImageRoundedIcon from "@mui/icons-material/ImageRounded";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
+import FileUploadRoundedIcon from "@mui/icons-material/FileUploadRounded";
+import MemoryRoundedIcon from "@mui/icons-material/MemoryRounded";
+import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import { openFileTranslatePage } from "../../libs/navigation";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import Logo from "../../components/Logo";
 import { useI18n } from "../../hooks/I18n";
 import { useSetting } from "../../hooks/Setting";
-import { getSettingsSearchEntries, searchSettingsGroups } from "./search";
+import {
+  getSettingsSearchEntries,
+  getSettingsSearchHighlightParts,
+  getSettingsSearchTerms,
+  normalizeSearchText,
+  searchSettingsGroups,
+} from "./search";
 import { isExt, isAutoTranslateClipboardSupported } from "../../libs/client";
+
+function SearchHighlight({ text, terms, uiLang }) {
+  return getSettingsSearchHighlightParts(text, terms, uiLang).map(
+    (part, index) =>
+      part.matched ? <mark key={index}>{part.text}</mark> : part.text
+  );
+}
 
 export default function Navigator({ open, isMobile = false, onClose }) {
   const i18n = useI18n();
   const {
     setting: { uiLang },
   } = useSetting();
+  const [inputValue, setInputValue] = useState("");
   const [query, setQuery] = useState("");
+  // IME pre-edit text must not change results or highlights before it commits.
+  const composing = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const searching = Boolean(query.trim());
   const clearSearch = () => {
+    composing.current = false;
+    setInputValue("");
     setQuery("");
     const params = new URLSearchParams(location.search);
     if (params.has("setting")) {
@@ -89,6 +111,22 @@ export default function Navigator({ open, isMobile = false, onClose }) {
               "/subtitle",
               SubtitlesRoundedIcon,
             ],
+            [
+              "image-translate",
+              i18n("image_translate", "图片翻译"),
+              "/image-translate",
+              ImageRoundedIcon,
+            ],
+            ...(isAutoTranslateClipboardSupported
+              ? [
+                  [
+                    "file-translate",
+                    i18n("file_translate", "文件翻译"),
+                    "/file-translate",
+                    FileUploadRoundedIcon,
+                  ],
+                ]
+              : []),
           ],
         },
         {
@@ -96,7 +134,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
           items: [
             [
               "apis",
-              i18n("options_translation_services"),
+              i18n("options_service_config", "服务配置"),
               "/apis",
               ApiRoundedIcon,
             ],
@@ -106,12 +144,39 @@ export default function Navigator({ open, isMobile = false, onClose }) {
               "/prompts",
               DescriptionRoundedIcon,
             ],
+            ...(["chrome", "firefox"].includes(process.env.REACT_APP_CLIENT) &&
+            typeof indexedDB !== "undefined"
+              ? [
+                  [
+                    "plugins",
+                    i18n("provider_plugins", "接口插件"),
+                    "/plugins",
+                    ApiRoundedIcon,
+                  ],
+                ]
+              : []),
+            ...(isAutoTranslateClipboardSupported
+              ? [
+                  [
+                    "local-ai",
+                    i18n("local_ai_title", "本地 AI"),
+                    "/local-ai",
+                    MemoryRoundedIcon,
+                  ],
+                ]
+              : []),
           ],
         },
         {
           label: i18n("options_group_data"),
           items: [
             ["sync", i18n("options_data_sync"), "/sync", CloudSyncRoundedIcon],
+            [
+              "terms",
+              i18n("terminology_tables", "Terminology tables"),
+              "/terms",
+              DescriptionRoundedIcon,
+            ],
             ["words", i18n("favorite_words"), "/words", BookmarksRoundedIcon],
           ],
         },
@@ -119,6 +184,16 @@ export default function Navigator({ open, isMobile = false, onClose }) {
           label: "",
           items: [
             ["playground", "Playground", "/playground", BugReportRoundedIcon],
+            ...(isExt
+              ? [
+                  [
+                    "diagnostics",
+                    i18n("diagnostics_title"),
+                    "/diagnostics",
+                    BugReportRoundedIcon,
+                  ],
+                ]
+              : []),
             ["about", i18n("about"), "/about", InfoRoundedIcon],
           ],
         },
@@ -135,7 +210,133 @@ export default function Navigator({ open, isMobile = false, onClose }) {
     [i18n, uiLang]
   );
 
-  const visibleGroups = searchSettingsGroups(groups, query, uiLang);
+  // Draft IME input should only rerender the input, not the search results.
+  const navigation = useMemo(() => {
+    const searching = Boolean(query.trim());
+    const visibleGroups = searchSettingsGroups(groups, query, uiLang);
+    const searchTerms = getSettingsSearchTerms(query, uiLang);
+    return (
+      <nav className="kt-options-nav">
+        {visibleGroups.length ? (
+          visibleGroups.map((group) => (
+            <section
+              className="kt-options-nav__group"
+              key={group.label || "other"}
+            >
+              {group.label && (
+                <h2 className="kt-options-nav__label">{group.label}</h2>
+              )}
+              {group.items.map(([id, label, path, Icon, matches]) => (
+                <div
+                  className={searching ? "kt-options-nav__result" : undefined}
+                  key={id}
+                >
+                  {id === "file-translate" ? (
+                    <button
+                      type="button"
+                      className="kt-options-nav__link"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (isMobile && onClose) onClose();
+                        openFileTranslatePage();
+                      }}
+                    >
+                      <Icon />
+                      <span style={{ flex: 1 }}>{label}</span>
+                      <OpenInNewRoundedIcon
+                        sx={{ fontSize: 16, opacity: 0.65, ml: "auto" }}
+                      />
+                    </button>
+                  ) : (
+                    <NavLink
+                      className="kt-options-nav__link"
+                      to={path}
+                      end={path === "/"}
+                      onClick={isMobile ? onClose : undefined}
+                    >
+                      <Icon />
+                      <span>{label}</span>
+                    </NavLink>
+                  )}
+                  {searching && matches.length > 0 && (
+                    <ul className="kt-options-nav__settings" aria-label={label}>
+                      {matches.map((entry) => {
+                        const search = `?setting=${encodeURIComponent(entry.key)}`;
+                        const labelText = normalizeSearchText(
+                          entry.label,
+                          uiLang
+                        );
+                        const details = [
+                          ...new Set(
+                            searchTerms
+                              .filter((term) => !labelText.includes(term))
+                              .map((term) =>
+                                entry.searchTexts.find((text) =>
+                                  normalizeSearchText(text, uiLang).includes(
+                                    term
+                                  )
+                                )
+                              )
+                              .filter(Boolean)
+                          ),
+                        ];
+                        return (
+                          <li key={entry.key}>
+                            <Link
+                              className="kt-options-nav__setting"
+                              to={{ pathname: path, search }}
+                              aria-current={
+                                location.pathname === path &&
+                                location.search === search
+                                  ? "location"
+                                  : undefined
+                              }
+                              onClick={isMobile ? onClose : undefined}
+                            >
+                              <SearchHighlight
+                                text={entry.label}
+                                terms={searchTerms}
+                                uiLang={uiLang}
+                              />
+                              {details.map((text) => (
+                                <span
+                                  className="kt-options-nav__match-detail"
+                                  key={text}
+                                >
+                                  <SearchHighlight
+                                    text={text}
+                                    terms={searchTerms}
+                                    uiLang={uiLang}
+                                  />
+                                </span>
+                              ))}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </section>
+          ))
+        ) : (
+          <div className="kt-options-nav__empty">
+            {i18n("options_no_results")}
+          </div>
+        )}
+      </nav>
+    );
+  }, [
+    groups,
+    query,
+    uiLang,
+    i18n,
+    isMobile,
+    onClose,
+    location.pathname,
+    location.search,
+  ]);
 
   return (
     <aside
@@ -148,7 +349,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
     >
       <a
         className="kt-options-brand"
-        href={process.env.REACT_APP_HOMEPAGE}
+        href={process.env.REACT_APP_SITEURL}
         target="_blank"
         rel="noreferrer"
       >
@@ -169,12 +370,26 @@ export default function Navigator({ open, isMobile = false, onClose }) {
         <SearchRoundedIcon />
         <input
           type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          value={inputValue}
+          onChange={(event) => {
+            const value = event.target.value;
+            setInputValue(value);
+            if (!composing.current && !event.nativeEvent.isComposing)
+              setQuery(value);
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            const value = event.currentTarget.value;
+            setInputValue(value);
+            setQuery(value);
+          }}
           placeholder={i18n("options_search")}
           aria-label={i18n("options_search")}
         />
-        {query.length > 0 && (
+        {inputValue.length > 0 && (
           <button
             type="button"
             className="kt-options-search__clear"
@@ -186,64 +401,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
           </button>
         )}
       </div>
-      <nav className="kt-options-nav">
-        {visibleGroups.length ? (
-          visibleGroups.map((group) => (
-            <section
-              className="kt-options-nav__group"
-              key={group.label || "other"}
-            >
-              {group.label && (
-                <h2 className="kt-options-nav__label">{group.label}</h2>
-              )}
-              {group.items.map(([id, label, path, Icon, matches]) => (
-                <div
-                  className={searching ? "kt-options-nav__result" : undefined}
-                  key={id}
-                >
-                  <NavLink
-                    className="kt-options-nav__link"
-                    to={path}
-                    end={path === "/"}
-                    onClick={isMobile ? onClose : undefined}
-                  >
-                    <Icon />
-                    <span>{label}</span>
-                  </NavLink>
-                  {searching && matches.length > 0 && (
-                    <ul className="kt-options-nav__settings" aria-label={label}>
-                      {matches.map((entry) => {
-                        const search = `?setting=${encodeURIComponent(entry.key)}`;
-                        return (
-                          <li key={entry.key}>
-                            <Link
-                              className="kt-options-nav__setting"
-                              to={{ pathname: path, search }}
-                              aria-current={
-                                location.pathname === path &&
-                                location.search === search
-                                  ? "location"
-                                  : undefined
-                              }
-                              onClick={isMobile ? onClose : undefined}
-                            >
-                              {entry.label}
-                            </Link>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              ))}
-            </section>
-          ))
-        ) : (
-          <div className="kt-options-nav__empty">
-            {i18n("options_no_results")}
-          </div>
-        )}
-      </nav>
+      {navigation}
       {isMobile && (
         <button
           type="button"

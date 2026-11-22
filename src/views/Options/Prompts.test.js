@@ -4,7 +4,9 @@ import {
   PROMPT_CATEGORY_BATCH_SYSTEM,
   PROMPT_CATEGORY_DICTIONARY,
   PROMPT_CATEGORY_SUBTITLE,
+  PROMPT_CATEGORY_SUMMARY,
   PROMPT_CATEGORY_USER,
+  PROMPT_CATEGORY_VLM,
 } from "../../config";
 import Prompts from "./Prompts";
 import { SettingsSearchContext } from "./SettingsSearchTarget";
@@ -179,10 +181,47 @@ describe("Prompts search navigation", () => {
 });
 
 describe("Prompts", () => {
+  test("summary prompts expose both fields and supported placeholders", () => {
+    const { container, unmount } = renderPrompts(PROMPT_CATEGORY_SUMMARY);
+    expect(container.querySelector('[name="systemPrompt"]')).not.toBeNull();
+    expect(container.querySelector('[name="userPrompt"]')).not.toBeNull();
+    for (const placeholder of [
+      "{{title}}",
+      "{{description}}",
+      "{{transcript}}",
+      "{{to}}",
+    ])
+      expect(container.textContent).toContain(placeholder);
+    expect(container.textContent).not.toContain("{{glossary}}");
+    unmount();
+  });
+
+  test("dictionary prompts offer the glossary placeholder", () => {
+    const { container, unmount } = renderPrompts(PROMPT_CATEGORY_DICTIONARY);
+    expect(container.textContent).toContain("{{glossary}}");
+    unmount();
+  });
   afterEach(() => {
     mockUsePromptList.mockReset();
     mockConfirm.mockReset();
     document.body.innerHTML = "";
+  });
+
+  test("keeps the VLM user prompt searchable and resizable without a system field", async () => {
+    const { container, search, unmount } = renderPrompts(PROMPT_CATEGORY_VLM);
+    await search({ target: "user_prompt", navigationKey: "vlm" });
+    expect(container.textContent).not.toContain("系统提示词");
+    expect(container.textContent).toContain("用户提示词");
+    const textareas = container.querySelectorAll(
+      'textarea.kt-resizable-textarea:not([aria-hidden="true"])'
+    );
+    expect(textareas).toHaveLength(1);
+    expect(
+      textareas[0]
+        .closest(".MuiInputBase-root")
+        .querySelector('[role="slider"]')
+    ).not.toBeNull();
+    unmount();
   });
 
   test("shows system and user prompt fields for dictionary prompts", () => {

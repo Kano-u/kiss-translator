@@ -19,19 +19,26 @@ const { TextDecoder, TextEncoder } = require("util");
 global.TextEncoder = global.TextEncoder || TextEncoder;
 global.TextDecoder = global.TextDecoder || TextDecoder;
 
-import { genTransReq, handleTranslate, alignBatchTranslations } from "./trans";
+import {
+  genTransReq,
+  handleTranslate,
+  alignBatchTranslations,
+  buildSubtitleSystemPrompt,
+} from "./trans";
 import {
   DEFAULT_API_LIST,
   OPT_TRANS_OPENAI,
   INPUT_PLACE_SEGMENTS,
   INPUT_PLACE_TO,
   INPUT_PLACE_TEXT,
+  INPUT_PLACE_CONTEXT,
   PROMPT_PROTOCOL_LINE,
   PROMPT_PROTOCOL_XML,
   PROMPT_PROTOCOL_JSON,
   defaultBatchUserPromptLines,
   defaultBatchUserPromptXml,
   defaultBatchUserPromptJson,
+  defaultNobatchUserPrompt,
   defaultNobatchUserPromptConcise,
 } from "../config";
 import { fetchData, fetchStream } from "../libs/fetch";
@@ -50,8 +57,100 @@ const getTestApiSetting = (overrides = {}) => ({
 });
 
 describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
+  const renderUserPrompt = async ({
+    template,
+    useBatchFetch,
+    batchProtocol = PROMPT_PROTOCOL_LINE,
+    docInfo = {},
+  }) => {
+    const [, reqInit] = await genTransReq({
+      ...getTestApiSetting({ useBatchFetch, batchProtocol }),
+      systemPrompt: "",
+      ...(useBatchFetch
+        ? { batchUserPrompt: template }
+        : { nobatchPrompt: "", nobatchUserPrompt: template }),
+      from: "en",
+      to: "zh-CN",
+      fromLang: "en",
+      toLang: "zh-CN",
+      texts: ["scale"],
+      glossary: { scale: "扩大" },
+      tone: "formal",
+      docInfo,
+    });
+    return JSON.parse(reqInit.body).messages.find(
+      (message) => message.role === "user"
+    ).content;
+  };
+
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe("selection context prompts", () => {
+    const context = "The company plans to scale its operations across Asia.";
+
+    test.each([
+      ["single", false, PROMPT_PROTOCOL_LINE, defaultNobatchUserPrompt],
+      ["concise", false, PROMPT_PROTOCOL_LINE, defaultNobatchUserPromptConcise],
+      ["line", true, PROMPT_PROTOCOL_LINE, defaultBatchUserPromptLines],
+      ["xml", true, PROMPT_PROTOCOL_XML, defaultBatchUserPromptXml],
+      ["json", true, PROMPT_PROTOCOL_JSON, defaultBatchUserPromptJson],
+    ])(
+      "adds context to the %s default without changing empty-context output",
+      async (_name, useBatchFetch, batchProtocol, template) => {
+        const withContext = await renderUserPrompt({
+          template,
+          useBatchFetch,
+          batchProtocol,
+          docInfo: { context },
+        });
+        expect(withContext).toContain(`Context: ${context}`);
+        expect(withContext).toContain("scale translates to 扩大");
+        expect(withContext).toContain("formal");
+
+        const withoutContext = await renderUserPrompt({
+          template,
+          useBatchFetch,
+          batchProtocol,
+        });
+        const legacyOutput = await renderUserPrompt({
+          template: template.replace(`${INPUT_PLACE_CONTEXT}\n`, ""),
+          useBatchFetch,
+          batchProtocol,
+        });
+        expect(withoutContext).toBe(legacyOutput);
+      }
+    );
+
+    test.each([
+      [false, PROMPT_PROTOCOL_LINE],
+      [true, PROMPT_PROTOCOL_LINE],
+      [true, PROMPT_PROTOCOL_XML],
+      [true, PROMPT_PROTOCOL_JSON],
+    ])(
+      "renders an explicit custom context placeholder (batch=%s, protocol=%s)",
+      async (useBatchFetch, batchProtocol) => {
+        const template = `Reference:\n${INPUT_PLACE_CONTEXT}\nTranslate:\n${
+          useBatchFetch ? INPUT_PLACE_SEGMENTS : INPUT_PLACE_TEXT
+        }`;
+        const prompt = await renderUserPrompt({
+          template,
+          useBatchFetch,
+          batchProtocol,
+          docInfo: { context },
+        });
+        expect(prompt).toContain(`Context: ${context}`);
+        const translatedInput = !useBatchFetch
+          ? "Translate:\nscale"
+          : {
+              [PROMPT_PROTOCOL_LINE]: "0 | scale",
+              [PROMPT_PROTOCOL_XML]: '<t id="0">scale</t>',
+              [PROMPT_PROTOCOL_JSON]: '{"id":0,"text":"scale"}',
+            }[batchProtocol];
+        expect(prompt).toContain(translatedInput);
+      }
+    );
   });
 
   describe("genTransReq - batch formatting and placeholders", () => {
@@ -146,7 +245,7 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
       );
     });
 
-    test("automatically appends segments at the end when {{segments}} placeholder is missing", async () => {
+    test("does not append segments when {{segments}} is missing", async () => {
       const texts = ["Sentence one", "Sentence two"];
 
       const [, reqInit] = await genTransReq({
@@ -169,12 +268,10 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
       const body = JSON.parse(reqInit.body);
       const userMessage = body.messages.find((m) => m.role === "user");
 
-      expect(userMessage.content).toBe(
-        "Translate to zh-CN directly:\n\n0 | Sentence one\n1 | Sentence two"
-      );
+      expect(userMessage.content).toBe("Translate to zh-CN directly:");
     });
 
-    test("falls back to legacy JSON prompt object when batchUserPrompt is undefined or empty", async () => {
+    test("keeps empty batch user template empty", async () => {
       const texts = ["Fallback text"];
 
       const [, reqInit] = await genTransReq({
@@ -194,12 +291,7 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
 
       const body = JSON.parse(reqInit.body);
       const userMessage = body.messages.find((m) => m.role === "user");
-      const parsed = JSON.parse(userMessage.content);
-
-      expect(parsed).toEqual({
-        targetLanguage: "zh-CN",
-        segments: [{ id: 0, text: "Fallback text" }],
-      });
+      expect(userMessage).toBeUndefined();
     });
 
     test("omits system role message when systemPrompt is empty or blank", async () => {
@@ -308,8 +400,123 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
     });
   });
 
-  describe("Hy-MT Glossary & Tone Conditional Pre-injection", () => {
-    test("injects glossary and tone using Hy-MT format when not referenced in batch template, drops context", async () => {
+  describe("Explicit optional placeholders", () => {
+    test.each([true, false])(
+      "renders system glossary with rule precedence (batch=%s)",
+      async (useBatchFetch) => {
+        const [, init] = await genTransReq({
+          ...getTestApiSetting(),
+          useBatchFetch,
+          systemPrompt: "Terms: {{glossary}}",
+          nobatchPrompt: "Terms: {{glossary}}",
+          batchUserPrompt: "{{segments}}",
+          nobatchUserPrompt: "{{text}}",
+          texts: ["Hello"],
+          aiTerms: "React,framework\nAPI,接口",
+          glossary: { React: "", API: "规则接口" },
+        });
+        const messages = JSON.parse(init.body).messages;
+        expect(messages[0].content).toBe(
+          "Terms: - React: React\n- API: 规则接口"
+        );
+        expect(messages[1].content).not.toContain("规则接口");
+      }
+    );
+
+    test("missing values render empty while unknown placeholders survive", async () => {
+      const template =
+        "{{from}}|{{to}}|{{fromLang}}|{{toLang}}|{{tone}}|{{title}}|{{glossary}}|{{unknown}}";
+      const [, init] = await genTransReq({
+        ...getTestApiSetting(),
+        useBatchFetch: false,
+        nobatchPrompt: template,
+        nobatchUserPrompt: template,
+        texts: ["Hello"],
+        docInfo: { title: null },
+        tone: null,
+      });
+      for (const message of JSON.parse(init.body).messages) {
+        expect(message.content).toBe("|||||||{{unknown}}");
+      }
+      expect(
+        buildSubtitleSystemPrompt({
+          subtitlePrompt: template,
+          docInfo: { title: null },
+        })
+      ).toBe("|||||||{{unknown}}");
+    });
+
+    test.each([
+      [false, "line", "Translate: {{text}}"],
+      [true, "line", "Translate: {{segments}}"],
+      [true, "xml", "Translate: {{segments}}"],
+      [true, "json", "Translate: {{segments}}"],
+      [true, "json", ""],
+      [true, "line", "Translate accurately."],
+      [false, "line", ""],
+    ])(
+      "only renders tone where explicitly referenced (batch=%s, protocol=%s, template=%s)",
+      async (useBatchFetch, batchProtocol, template) => {
+        const request = async (systemPrompt) => {
+          const [, reqInit] = await genTransReq({
+            apiType: OPT_TRANS_OPENAI,
+            url: "https://api.openai.com/v1/chat/completions",
+            key: "sk-test",
+            model: "gpt-model",
+            useBatchFetch,
+            batchProtocol,
+            batchUserPrompt: template,
+            nobatchUserPrompt: template,
+            systemPrompt,
+            nobatchPrompt: systemPrompt,
+            from: "en",
+            to: "zh-CN",
+            fromLang: "English",
+            toLang: "Chinese",
+            texts: ["Hello world"],
+            tone: "formal",
+            glossary: { secretTerm: "secretTranslation" },
+            aiTerms: "interfaceTerm,interfaceTranslation",
+            docInfo: {
+              title: "secretTitle",
+              description: "secretDescription",
+              summary: "secretSummary",
+              context: "secretContext",
+            },
+          });
+          return JSON.parse(reqInit.body).messages;
+        };
+
+        const withoutTone = await request("Translate accurately.");
+        expect(JSON.stringify(withoutTone)).not.toContain("formal");
+        expect(JSON.stringify(withoutTone)).not.toContain("translation style");
+        for (const value of [
+          "secretTerm",
+          "secretTranslation",
+          "interfaceTerm",
+          "interfaceTranslation",
+          "secretTitle",
+          "secretDescription",
+          "secretSummary",
+          "secretContext",
+        ]) {
+          expect(JSON.stringify(withoutTone)).not.toContain(value);
+        }
+        const user = withoutTone.find((m) => m.role === "user")?.content ?? "";
+        if (useBatchFetch && !template.includes("{{segments}}"))
+          expect(user).toBe(template);
+
+        const systemTone = await request("Style: {{tone}}");
+        expect(systemTone.find((m) => m.role === "system").content).toBe(
+          "Style: formal"
+        );
+        expect(
+          systemTone.find((m) => m.role === "user")?.content ?? ""
+        ).not.toContain("formal");
+      }
+    );
+
+    test("injects glossary and renders the explicit tone placeholder in the default batch template, drops context", async () => {
       const texts = ["Use token in pipeline."];
       const [, reqInit] = await genTransReq({
         apiType: OPT_TRANS_OPENAI,
@@ -338,7 +545,6 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
       expect(userMessage.content).toContain(
         "Reference the following translations:\ntoken translates to 令牌\npipeline translates to 管线"
       );
-      // 包含 Hy-MT 范式的前置 Tone
       expect(userMessage.content).toContain(
         "Note that the translation style must strictly conform to [formal]."
       );
@@ -688,6 +894,61 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
   });
 
   describe("handleTranslate - streaming missing segment fallback to non-stream", () => {
+    test.each([
+      ["text", ""],
+      ["html", ""],
+      ["text", "<br /"],
+      ["html", "<br /"],
+    ])(
+      "streams split LINE breaks in %s format with final suffix %s without fallback",
+      async (textFormat, suffix) => {
+        fetchStream.mockReturnValueOnce(
+          (async function* () {
+            for (const content of [
+              "0 | First",
+              "<br",
+              ">",
+              "<br /",
+              ">Second",
+              suffix,
+            ]) {
+              yield JSON.stringify({ choices: [{ delta: { content } }] });
+            }
+          })()
+        );
+        const results = [];
+        let previous = "";
+        for await (const item of handleTranslate(["First\n\nSecond"], {
+          from: "en",
+          to: "zh-CN",
+          textFormat,
+          apiSetting: getTestApiSetting({
+            batchProtocol: PROMPT_PROTOCOL_LINE,
+            useStream: true,
+            streamRenderMode: "realtime",
+          }),
+        })) {
+          if (typeof item.partialText === "string") {
+            expect(item.partialText.startsWith(previous)).toBe(true);
+            previous = item.partialText;
+          }
+          results.push(item);
+        }
+        expect(previous).toBe("First\n\nSecond");
+        expect(results.filter((item) => item.result)).toEqual([
+          {
+            id: 0,
+            result: [
+              `First\n\nSecond${textFormat === "html" ? suffix : ""}`,
+              "",
+            ],
+          },
+        ]);
+        expect(fetchStream).toHaveBeenCalledTimes(1);
+        expect(fetchData).not.toHaveBeenCalled();
+      }
+    );
+
     test("triggers non-stream fallback when stream drops intermediate segment (LINE protocol)", async () => {
       // 模拟流式阶段：模型遗漏了 id 1，只返回了 0 和 2
       const streamChunks = async function* () {
@@ -886,6 +1147,214 @@ describe("Batch Translation Protocols & Custom Batch User Prompt", () => {
       expect(results).toEqual([
         { id: 0, result: ["第一行旧译文", ""] },
         { id: 1, result: ["第二行旧译文", ""] },
+      ]);
+    });
+  });
+
+  describe("handleTranslate - HTML text format keeps rich-text tags", () => {
+    test("returns JSON html translations unchanged, including tags and entities", async () => {
+      fetchData.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: `{"translations":[{"id":0,"text":"使用 &amp;lt; 来显示 <i1>标签</i1> &lt;","sourceLanguage":"en"}]}`,
+            },
+          },
+        ],
+      });
+
+      const apiSetting = getTestApiSetting({
+        systemPrompt: "",
+        batchUserPrompt: defaultBatchUserPromptJson,
+        batchProtocol: PROMPT_PROTOCOL_JSON,
+        useStream: false,
+      });
+
+      const results = [];
+      for await (const chunk of handleTranslate(["Show < with a tag"], {
+        from: "en",
+        to: "zh-CN",
+        apiSetting,
+        textFormat: "html",
+      })) {
+        results.push(chunk);
+      }
+
+      expect(results).toEqual([
+        {
+          id: 0,
+          result: ["使用 &amp;lt; 来显示 <i1>标签</i1> &lt;", "en"],
+        },
+      ]);
+    });
+
+    test("keeps LINE html placeholders and still rewrites <br> to newlines", async () => {
+      fetchData.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: "0 | 你好 <i1>世界</i1><br>下一行",
+            },
+          },
+        ],
+      });
+
+      const apiSetting = getTestApiSetting({
+        systemPrompt: "",
+        batchUserPrompt: defaultBatchUserPromptLines,
+        batchProtocol: PROMPT_PROTOCOL_LINE,
+        useStream: false,
+      });
+
+      const results = [];
+      for await (const chunk of handleTranslate(["Hello world"], {
+        from: "en",
+        to: "zh-CN",
+        apiSetting,
+        textFormat: "html",
+      })) {
+        results.push(chunk);
+      }
+
+      expect(results).toEqual([
+        { id: 0, result: ["你好 <i1>世界</i1>\n下一行", ""] },
+      ]);
+    });
+
+    test("keeps inner tags and entities in XML html translations", async () => {
+      fetchData.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: `<root><t id="0" sourceLanguage="en">你好 <b>React</b> &amp;lt;</t></root>`,
+            },
+          },
+        ],
+      });
+
+      const apiSetting = getTestApiSetting({
+        systemPrompt: "",
+        batchUserPrompt: defaultBatchUserPromptXml,
+        batchProtocol: PROMPT_PROTOCOL_XML,
+        useStream: false,
+      });
+
+      const results = [];
+      for await (const chunk of handleTranslate(["Hello React"], {
+        from: "en",
+        to: "zh-CN",
+        apiSetting,
+        textFormat: "html",
+      })) {
+        results.push(chunk);
+      }
+
+      expect(results).toEqual([
+        { id: 0, result: ["你好 <b>React</b> &amp;lt;", "en"] },
+      ]);
+    });
+
+    test("decodes plain-text JSON entities and strips tags when textFormat is text", async () => {
+      fetchData.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: `{"translations":[{"id":0,"text":"Tom &amp; Jerry","sourceLanguage":"en"},{"id":1,"text":"A <b>B</b>","sourceLanguage":"en"}]}`,
+            },
+          },
+        ],
+      });
+
+      const apiSetting = getTestApiSetting({
+        systemPrompt: "",
+        batchUserPrompt: defaultBatchUserPromptJson,
+        batchProtocol: PROMPT_PROTOCOL_JSON,
+        useStream: false,
+      });
+
+      const results = [];
+      for await (const chunk of handleTranslate(["Tom & Jerry", "A B"], {
+        from: "en",
+        to: "zh-CN",
+        apiSetting,
+        textFormat: "text",
+      })) {
+        results.push(chunk);
+      }
+
+      expect(results).toEqual([
+        { id: 0, result: ["Tom & Jerry", "en"] },
+        { id: 1, result: ["A B", "en"] },
+      ]);
+    });
+
+    test("decodes plain-text JSON entities and strips tags when textFormat is omitted", async () => {
+      fetchData.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: `{"translations":[{"id":0,"text":"Tom &amp; Jerry","sourceLanguage":"en"},{"id":1,"text":"A <b>B</b>","sourceLanguage":"en"}]}`,
+            },
+          },
+        ],
+      });
+
+      const apiSetting = getTestApiSetting({
+        systemPrompt: "",
+        batchUserPrompt: defaultBatchUserPromptJson,
+        batchProtocol: PROMPT_PROTOCOL_JSON,
+        useStream: false,
+      });
+
+      const results = [];
+      for await (const chunk of handleTranslate(["Tom & Jerry", "A B"], {
+        from: "en",
+        to: "zh-CN",
+        apiSetting,
+      })) {
+        results.push(chunk);
+      }
+
+      expect(results).toEqual([
+        { id: 0, result: ["Tom & Jerry", "en"] },
+        { id: 1, result: ["A B", "en"] },
+      ]);
+    });
+
+    test("gap-fills an incomplete LINE html stream chunk and keeps placeholders", async () => {
+      const streamChunks = async function* () {
+        yield JSON.stringify({
+          choices: [{ delta: { content: "0 | 你好 <i1>世界</i1>" } }],
+        });
+      };
+      fetchStream.mockReturnValueOnce(streamChunks());
+
+      const apiSetting = getTestApiSetting({
+        systemPrompt: "",
+        batchUserPrompt: defaultBatchUserPromptLines,
+        batchProtocol: PROMPT_PROTOCOL_LINE,
+        useStream: true,
+      });
+
+      const results = [];
+      for await (const chunk of handleTranslate(["Hello"], {
+        from: "en",
+        to: "zh-CN",
+        apiSetting,
+        textFormat: "html",
+      })) {
+        results.push(chunk);
+      }
+
+      expect(fetchStream).toHaveBeenCalledTimes(1);
+      expect(fetchData).not.toHaveBeenCalled();
+      expect(results.filter((item) => item.result)).toEqual([
+        { id: 0, result: ["你好 <i1>世界</i1>", ""] },
       ]);
     });
   });
