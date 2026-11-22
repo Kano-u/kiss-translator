@@ -17,6 +17,7 @@ import {
   normalizeHttpTimeout,
   resolveHttpTimeout,
 } from "./request";
+/* global GM_info */
 
 /**
  * 油猴环境下的 SSE 流式请求。
@@ -44,6 +45,7 @@ async function* fetchStreamGM(
   let responseTextEncoding = "unknown";
   let pendingResponseText = "";
   let bufferedHandle = null;
+  let bufferedStarted = false;
   const responseTextDecoder = new TextDecoder();
 
   const finish = () => {
@@ -97,11 +99,15 @@ async function* fetchStreamGM(
     return responseTextDecoder.decode(bytes, options);
   };
 
+  // 最后一帧可能没有结尾空行，补一个边界让解析器吐出尾部数据。
+  const flushSSE = () => pushSSEText("\n\n");
+
   const pushDecodedResponseText = (text, isFinal = false) => {
     if (!text && !isFinal) return;
 
     if (responseTextEncoding === "utf8-bytes") {
       pushSSEText(decodeBinaryString(text, { stream: !isFinal }));
+      if (isFinal) flushSSE();
       return;
     }
 
@@ -126,6 +132,7 @@ async function* fetchStreamGM(
       pushSSEText(pendingResponseText);
     }
     pendingResponseText = "";
+    if (isFinal) flushSSE();
   };
 
   const pushResponseTextDelta = (event, isFinal = false) => {
@@ -143,6 +150,11 @@ async function* fetchStreamGM(
   };
 
   const gmRequest = window.KISS_GM?.xmlHttpRequest || GM.xmlHttpRequest;
+  // Via 的脚本扩展对 responseType:"stream" 支持不稳定，直接走整段文本。
+  const gmInfo = typeof GM_info === "undefined" ? null : GM_info;
+  const bufferedOnly = /via/i.test(
+    `${gmInfo?.scriptHandler || ""} ${navigator.userAgent || ""}`
+  );
   // 引擎不带跨域 Cookie 时靠显式 Cookie 头补上；引擎不支持流式读取时整段取回。
   const cookieHeader =
     credentials === "include" ? await resolveCookieHeader(input) : "";
@@ -156,6 +168,8 @@ async function* fetchStreamGM(
     ...(cookieHeader ? { cookie: cookieHeader } : {}),
   };
   const requestBuffered = () => {
+    if (bufferedStarted || settled) return;
+    bufferedStarted = true;
     parseSSE = createSSEParser();
     pendingResponseText = "";
     lastResponseTextLength = 0;
@@ -180,7 +194,7 @@ async function* fetchStreamGM(
       ontimeout: () => fail(new Error("GM stream request timeout")),
     });
   };
-  const requestHandle = gmRequest({
+  const requestHandle = bufferedOnly ? null : gmRequest({
     ...requestOptions,
     responseType: "stream",
     onloadstart: async ({ response } = {}) => {
@@ -236,6 +250,7 @@ async function* fetchStreamGM(
       fail(new DOMException("The operation was aborted.", "AbortError")),
     ontimeout: () => fail(new Error("GM stream request timeout")),
   });
+  if (bufferedOnly) requestBuffered();
 
   const abortBySignal = () => {
     requestHandle?.abort?.();

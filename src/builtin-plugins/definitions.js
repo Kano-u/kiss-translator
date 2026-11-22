@@ -242,12 +242,14 @@ const contracts = {
     names: ["translate"],
     batch: true,
     stream: true,
+    streamOnly: true,
     usesMessages: false,
   },
   DoubaoVolcengine: {
     names: ["translate"],
     batch: true,
     stream: true,
+    streamOnly: true,
     usesMessages: false,
   },
 };
@@ -266,12 +268,18 @@ export const builtinServiceDefinitions = Object.fromEntries(
       supportsSubtitleCallbackStream: contract.stream,
       capabilities: Object.fromEntries(
         contract.names.map((name) => {
-          const descriptor = { handler: name, outputModes: ["complete"] };
+          const streaming =
+            contract.stream && ["translate", "dictionary"].includes(name);
+          const descriptor = {
+            handler: name,
+            outputModes:
+              contract.streamOnly && streaming ? ["stream"] : ["complete"],
+          };
           if (name === "translate")
             descriptor.batch = { supported: contract.batch };
           // Only these native handlers emit the standard streaming event contract.
           // Subtitle callback streaming remains a legacy scene side channel.
-          if (contract.stream && ["translate", "dictionary"].includes(name))
+          if (streaming && !contract.streamOnly)
             descriptor.outputModes.push("stream");
           if (name === "parseImage") {
             descriptor.inputModalities = ["image"];

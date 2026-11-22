@@ -1164,16 +1164,20 @@ export async function* handleNativeTranslate(
     hisMsgs = history.getAll();
   }
 
+  const translateOutputModes =
+    getBuiltinServiceDefinition(apiType)?.capabilities.translate?.outputModes ||
+    [];
   const enableStream =
     useStream !== false &&
-    getBuiltinServiceDefinition(
-      apiType
-    )?.capabilities.translate?.outputModes.includes("stream") &&
+    translateOutputModes.includes("stream") &&
     !(
       apiType === OPT_TRANS_GEMINI &&
       useContext &&
       isGeminiInteractionsUrl(apiSetting.url)
     );
+  // 只提供流式的接口没有可用的非流式回退，空流必须原路重试。
+  const streamOnly =
+    enableStream && !translateOutputModes.includes("complete");
 
   const getRequest = (requestUseStream) =>
     genTransReq({
@@ -1235,41 +1239,63 @@ export async function* handleNativeTranslate(
 
   if (enableStream) {
     const yieldedIds = new Set();
-    try {
-      for await (const chunk of handleTranslateStreamInternal(
-        texts,
-        input,
-        init,
-        {
-          apiType,
-          history,
-          userMsg,
-          useBatchFetch: apiSetting.useBatchFetch,
-          batchProtocol: apiSetting.batchProtocol,
-          usePool,
-          fetchInterval,
-          fetchLimit,
-          httpTimeout,
-          signal,
-          streamRenderMode: apiSetting.streamRenderMode || "disabled",
-          diagnostic: { ...diagnostic, serviceId: apiSlug },
-          textFormat,
+    const maxStreamAttempts = streamOnly ? 3 : 1;
+    let lastStreamError = null;
+
+    for (let attempt = 1; attempt <= maxStreamAttempts; attempt += 1) {
+      yieldedIds.clear();
+      let yieldedResult = false;
+      try {
+        for await (const chunk of handleTranslateStreamInternal(
+          texts,
+          input,
+          init,
+          {
+            apiType,
+            history,
+            userMsg,
+            useBatchFetch: apiSetting.useBatchFetch,
+            batchProtocol: apiSetting.batchProtocol,
+            usePool,
+            fetchInterval,
+            fetchLimit,
+            httpTimeout,
+            signal,
+            streamRenderMode: apiSetting.streamRenderMode || "disabled",
+            diagnostic: { ...diagnostic, serviceId: apiSlug },
+            textFormat,
+          }
+        )) {
+          if (chunk?.result && chunk.id !== undefined) {
+            yieldedIds.add(chunk.id);
+            yieldedResult = true;
+          }
+          yield chunk;
         }
-      )) {
-        if (chunk?.result && chunk.id !== undefined) {
-          yieldedIds.add(chunk.id);
+        if (streamOnly && !yieldedResult) {
+          throw new Error("translate got an empty stream");
         }
-        yield chunk;
+        return;
+      } catch (err) {
+        if (err?.name === "AbortError") {
+          throw err;
+        }
+        lastStreamError = err;
+        if (streamOnly && !yieldedResult && attempt < maxStreamAttempts) {
+          logger
+            .child("translation")
+            .warn(`translate stream empty, retry ${attempt}`, err);
+          await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+          continue;
+        }
+        logger
+          .child("translation")
+          .warn("translate stream failed, fallback to non-stream", err);
+        break;
       }
-      return;
-    } catch (err) {
-      if (err?.name === "AbortError") {
-        throw err;
-      }
-      logger
-        .child("translation")
-        .warn("translate stream failed, fallback to non-stream", err);
     }
+
+    if (streamOnly) throw lastStreamError;
 
     const [fallbackInput, fallbackInit, fallbackUserMsg] =
       await getRequest(false);
