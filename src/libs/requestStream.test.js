@@ -27,6 +27,7 @@ jest.mock("./storage", () => ({
   getSettingWithDefault: jest.fn(() => Promise.resolve({ httpTimeout: 1000 })),
 }));
 
+import { DOUBAO_COOKIE } from "../config/doubao-cookie";
 import { fetchStreamNative, requestStream } from "./requestStream";
 
 describe("fetchStreamNative", () => {
@@ -351,16 +352,15 @@ describe("requestStream in userscript", () => {
     await expect(first).resolves.toEqual({ value: "one", done: false });
   });
 
-  test("sends the stored cookie for include-credential requests", async () => {
-    global.GM.getValue = jest.fn(() => Promise.resolve("sessionid=abc"));
-    const iterator = requestStream("https://example.test/stream", {
+  test("sends the built-in Doubao cookie for include-credential requests", async () => {
+    const iterator = requestStream("https://www.doubao.com/stream", {
       credentials: "include",
     });
     const first = iterator.next();
     await waitForRequestDetails();
 
-    expect(requestDetails.headers.cookie).toBe("sessionid=abc");
-    expect(requestDetails.cookie).toBe("sessionid=abc");
+    expect(requestDetails.headers.cookie).toBe(DOUBAO_COOKIE);
+    expect(requestDetails.cookie).toBe(DOUBAO_COOKIE);
     expect(requestDetails.anonymous).toBe(false);
 
     requestDetails.onprogress({ responseText: "data: one\n\n" });
