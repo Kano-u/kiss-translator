@@ -1,7 +1,7 @@
 {
   "name": "kiss-translator",
   "description": "A minimalist bilingual translation Extension & Greasemonkey Script",
-  "version": "2.2.6.1",
+  "version": "2.2.7",
   "author": "Gabe<yugang2002@gmail.com>",
   "private": true,
   "dependencies": {
@@ -50,6 +50,7 @@
     "start": "cross-env NODE_OPTIONS=--disable-warning=DEP0176 REACT_APP_CLIENT=web PORT=3000 BROWSER=none react-app-rewired start",
     "start:userscript": "cross-env REACT_APP_CLIENT=userscript react-app-rewired start",
     "sync-version": "zx src/scripts/sync-version.mjs",
+    "cookie:sync": "node src/scripts/sync-doubao-cookie.mjs",
     "version:patch": "zx src/scripts/update-version.mjs patch",
     "version:minor": "zx src/scripts/update-version.mjs minor",
     "version:major": "zx src/scripts/update-version.mjs major",

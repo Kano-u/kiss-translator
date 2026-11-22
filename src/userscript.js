@@ -1,17 +1,30 @@
 import { isHtmlDocument } from "./libs/htmlDocument";
-import { readStoredCookie, writeStoredCookie } from "./libs/gm-cookie";
+import {
+  readStoredCookie,
+  writeEngineCookies,
+  writeStoredCookie,
+} from "./libs/gm-cookie";
 
 const DOUBAO_HOST = "www.doubao.com";
 
-// 安卓上的油猴引擎不发跨域 Cookie，豆包登录态只能靠手动粘贴的 Cookie。
+// 手动粘贴的 Cookie 优先；未设置时使用脚本内置的 Cookie。
 const saveDoubaoCookie = async (value) => {
-  await writeStoredCookie(DOUBAO_HOST, value);
-  window.alert(value.trim() ? "豆包 Cookie 已保存" : "已清除手动 Cookie");
+  const cookie = value.trim();
+  await writeStoredCookie(DOUBAO_HOST, cookie);
+  const saved = await readStoredCookie(DOUBAO_HOST);
+  if (cookie && saved !== cookie) {
+    window.alert("保存失败：当前脚本管理器不支持 GM.setValue");
+    return;
+  }
+  if (cookie) await writeEngineCookies(DOUBAO_HOST, cookie);
+  window.alert(
+    cookie ? `豆包 Cookie 已保存（${cookie.length} 字符）` : "已清除手动 Cookie"
+  );
 };
 
 const promptDoubaoCookie = async () => {
   const input = window.prompt(
-    `粘贴 ${DOUBAO_HOST} 的 Cookie（整串；留空则改用引擎读到的 Cookie）`,
+    `粘贴 ${DOUBAO_HOST} 的 Cookie（整串；留空则恢复脚本内置 Cookie）`,
     await readStoredCookie(DOUBAO_HOST)
   );
   if (input === null) return;
