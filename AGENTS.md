@@ -9,6 +9,14 @@
 - 豆包登录 Cookie **内置**在 `src/config/doubao-cookie.js`（`src/libs/gm-cookie.js` 注入）。
   用 `pnpm cookie:sync` 从 Brave 抓最新 Cookie，随每次发版打包进脚本，开箱即用。
 - 本项目为个人自用，Cookie 进入版本库与发布产物是可接受的。
+## 设置页必须随脚本发布
+
+- 油猴「设置」打开 `REACT_APP_OPTIONSPAGE`。它必须指向本项目部署的
+  `https://kano-u.github.io/kiss-translator/options.html`（gh-pages 分支，由 `build/web` 部署）。
+- 指向上游 `kiss-translator.rayjar.com` 会让设置页版本与魔改脚本版本不一致，
+  启动时直接报「本地脚本版本(vX)与设置页版本(vY)不兼容」并拒绝进入设置。
+- 每次发版后把 `build/web` 推到 gh-pages，设置页版本才与脚本同步。
+
 
 ## 失败记录
 
