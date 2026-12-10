@@ -25,6 +25,7 @@ import {
   parseDoubaoRes,
 } from "../builtin-plugins/doubao";
 import { handleTranslate } from "./trans";
+import { apiTranslate } from "./index";
 import {
   DEFAULT_API_LIST,
   OPT_LANGS_TO_SPEC,
@@ -187,5 +188,51 @@ describe("豆包翻译接口", () => {
       { id: 1, result: ["第二段译文", ""] },
     ]);
     expect(fetchData).not.toHaveBeenCalled();
+  });
+
+  // 回归：豆包的流式增量是 `id | 译文` 行协议文本，非聚合路径会把它当译文直接显示成 `0 | 译文`。
+  // 豆包只有批量形态，因此在 executeApiTranslate 里恒走聚合。
+  const translateDoubaoOnce = async (apiType, overrides = {}) => {
+    fetchStream.mockReturnValueOnce(
+      (async function* () {
+        yield JSON.stringify({
+          code: 0,
+          msg: "success",
+          data: { items: [{ index: 0, res: "你好" }] },
+        });
+      })()
+    );
+    const result = await apiTranslate({
+      text: "Hello",
+      fromLang: "en",
+      toLang: "zh-CN",
+      textFormat: "text",
+      useCache: false,
+      usePool: false,
+      apiSetting: getDoubaoApiSetting(apiType, {
+        useBatchFetch: false,
+        ...overrides,
+      }),
+    });
+    return result;
+  };
+
+  test("关闭聚合发送请求时译文依然不带 id 前缀", async () => {
+    const result = await translateDoubaoOnce(OPT_TRANS_DOUBAO);
+
+    expect(result.trText).toBe("你好");
+    expect(fetchStream).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchStream.mock.calls[0][1].body).raw_text).toEqual([
+      "Hello",
+    ]);
+  });
+
+  test("火山引擎豆包与重新翻译（cacheMode: refresh）也不带 id 前缀", async () => {
+    const volcengine = await translateDoubaoOnce(OPT_TRANS_DOUBAO_VOLCENGINE, {
+      cacheMode: "refresh",
+    });
+
+    expect(volcengine.trText).toBe("你好");
+    expect(fetchStream).toHaveBeenCalledTimes(1);
   });
 });

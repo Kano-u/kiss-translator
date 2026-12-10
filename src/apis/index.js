@@ -44,6 +44,7 @@ import {
   defaultContextSummaryPrompt,
   resolveEmptyApiPrompts,
   resolveSummaryPrompt,
+  DOUBAO_API_TYPES,
 } from "../config";
 import { getSetting } from "../libs/storage";
 import { logger } from "../libs/log";
@@ -700,11 +701,15 @@ const executeApiTranslate = async ({
       new Error("Translation capability is disabled or unsupported."),
       { code: "CAPABILITY_DISABLED" }
     );
-  const useBatchFetch = Boolean(
-    apiSetting.useBatchFetch &&
-      cacheMode === "default" &&
-      supportsServiceFeature(apiSetting, "batch")
-  );
+  // 豆包只有批量形态（请求 raw_text 数组、回包带 index），流式增量是 `id | 译文` 行协议文本；
+  // 非聚合路径无法剥掉这个 id 前缀，会把它当译文直接显示，因此豆包恒走聚合。
+  const useBatchFetch =
+    DOUBAO_API_TYPES.includes(apiSetting.apiType) ||
+    Boolean(
+      apiSetting.useBatchFetch &&
+        cacheMode === "default" &&
+        supportsServiceFeature(apiSetting, "batch")
+    );
   apiSetting = resolveEmptyApiPrompts(
     {
       ...apiSetting,
