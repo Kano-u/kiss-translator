@@ -17,7 +17,7 @@ if (!matched?.[1]) {
   throw new Error(`未在 ${envPath} 找到 DOUBAO_COOKIE`);
 }
 
-const source = `// 由 pnpm cookie:sync 从 doubao-translator/.env 生成，请勿手改。
+const source = `// 由 pnpm cookie:sync 从 Brave 抓取并生成，请勿手改。
 export const DOUBAO_COOKIE = ${JSON.stringify(matched[1])};
 `;
 
