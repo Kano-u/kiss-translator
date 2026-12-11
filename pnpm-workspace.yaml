@@ -4,7 +4,7 @@ packages:
 allowBuilds:
   core-js: true
   core-js-pure: true
-  esbuild: set this to true or false
-  onnxruntime-node: set this to true or false
-  protobufjs: set this to true or false
-  sharp: set this to true or false
+  esbuild: true
+  onnxruntime-node: true
+  protobufjs: false
+  sharp: true

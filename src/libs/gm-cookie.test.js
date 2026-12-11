@@ -6,9 +6,9 @@ import { resolveCookieHeader } from "./gm-cookie";
 
 describe("gm-cookie", () => {
   test("uses the built-in Doubao cookie", () => {
-    expect(
-      resolveCookieHeader("https://www.doubao.com/samantha/plugin")
-    ).toBe("sessionid=baked; ttwid=baked");
+    expect(resolveCookieHeader("https://www.doubao.com/samantha/plugin")).toBe(
+      "sessionid=baked; ttwid=baked"
+    );
   });
 
   test("covers Doubao subdomains", () => {

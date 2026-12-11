@@ -15,6 +15,8 @@ import {
 import browser from "webextension-polyfill";
 import { DEFAULT_FILE_TRANSLATE_SETTING } from "../config/setting";
 import { STOKEY_SETTING } from "../config/storage";
+import { resolveIconColorHex } from "../styles/m3";
+import { resolveIconStyle } from "../styles/iconStyleStore";
 import {
   getAllPrompts,
   resolveApiPromptSettings,
@@ -22,6 +24,7 @@ import {
 } from "../config/prompt";
 import { providerCacheSignature } from "../providers/cache";
 import { prepareImage } from "../localAi/core/inputLimits";
+import { imageDecodePlan } from "./imageDimensions";
 import {
   getSettingWithDefault,
   normalizeStoredSetting,
@@ -29,10 +32,7 @@ import {
 } from "../libs/storage";
 import { executeFileTranslation } from "../libs/fileTranslationService";
 import { isApiAvailableFor } from "../config/serviceSelection";
-import { ALL_OCR_MODELS } from "../localAi/fileOperations";
-import { runtimeHost } from "../localAi/runtime/runtimeHostAdapter";
 import { normalizeSettings } from "../localAi/core/settings";
-import { CATALOG, DOC_MODEL_ID } from "../localAi/core/catalog";
 import {
   FILE_CHANNEL,
   FILE_PROTOCOL,
@@ -142,7 +142,9 @@ export function validateScenePatch(kind, patch) {
   return patch;
 }
 
-async function modelRecords(setting, signal) {
+async function modelRecords(signal) {
+  if (process.env.REACT_APP_LITE === "true") return [];
+  const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
   const result = await runtimeHost.request(
     { id: crypto.randomUUID(), service: "model", method: "init", payload: {} },
     { signal }
@@ -179,7 +181,7 @@ export async function getFileContext(signal) {
   let records = [],
     modelError = "";
   try {
-    records = await modelRecords(setting, signal);
+    records = await modelRecords(signal);
   } catch (error) {
     if (signal?.aborted) throw error;
     modelError = error.message;
@@ -192,6 +194,13 @@ export async function getFileContext(signal) {
   );
   return {
     uiLang: setting.uiLang,
+    // 扩展→页面 iconColor 预接线：权威设置值经归一
+    // 后随既有 getContext 通道搭载，与 uiLang 同形；旧值/非法值已由
+    // resolveIconColorHex 回落默认档，页面侧无需二次清洗。
+    iconColor: resolveIconColorHex(setting.iconColor),
+    // 扩展→页面 iconStyle 预接线：与 iconColor 同形，随既有 getContext
+    // 通道搭载；非法值由 resolveIconStyle 回落默认档，页面侧无需二次清洗。
+    iconStyle: resolveIconStyle(setting.iconStyle),
     terminologyDirectory: await readTableDirectory(),
     terminologySignatures: Object.fromEntries(
       await Promise.all(
@@ -207,7 +216,10 @@ export async function getFileContext(signal) {
         })
       )
     ),
-    features: { structuredImageResults: true },
+    features: {
+      structuredImageResults: true,
+      localAi: process.env.REACT_APP_LITE !== "true",
+    },
     visualSignatures: Object.fromEntries(
       await Promise.all(
         ["image", "pdf"].map(async (kind) => {
@@ -346,7 +358,10 @@ export async function getFileContext(signal) {
       task: record.manifest.task,
       backend: record.manifest.backend,
     })),
-    ocrModels: ALL_OCR_MODELS,
+    ocrModels:
+      process.env.REACT_APP_LITE === "true"
+        ? []
+        : require("../localAi/fileOperations").ALL_OCR_MODELS,
     modelError,
     limits: {
       maxImageFileMB: limits.maxImageFileMB,
@@ -378,7 +393,8 @@ export async function executeFileMethod(
         const prepared = await prepareImage(
           new Blob(upload.chunks, { type: upload.type }),
           await inputSettings(),
-          signal
+          signal,
+          { validateFile: true }
         );
         const result = await invokeImageProvider(
           api,
@@ -413,6 +429,10 @@ export async function executeFileMethod(
         device: api.device || "wasm",
       };
     }
+    if (process.env.REACT_APP_LITE === "true")
+      throw fileError("SERVICE_UNAVAILABLE", "当前版本不提供本地版面分析");
+    const { CATALOG, DOC_MODEL_ID } = require("../localAi/core/catalog");
+    const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
     const modelId = params.modelId || DOC_MODEL_ID;
     const model = CATALOG.find(
       (m) => m.id === modelId && m.task === "doc-layout"
@@ -425,6 +445,7 @@ export async function executeFileMethod(
     uploads.delete(params.uploadId);
     clearTimeout(upload.timer);
     const file = new Blob(upload.chunks, { type: upload.type });
+    await imageDecodePlan(file);
     // This complete-result bridge needs no client state observer. Reuse the
     // shared runtime directly; never add a per-page listener or unload its model.
     return runtimeHost.request(
@@ -444,6 +465,10 @@ export async function executeFileMethod(
   }
 
   if (method === "decideDocumentStructure") {
+    if (process.env.REACT_APP_LITE === "true")
+      throw fileError("SERVICE_UNAVAILABLE", "当前版本不提供本地文档判断");
+    const { CATALOG } = require("../localAi/core/catalog");
+    const { runtimeHost } = require("../localAi/runtime/runtimeHostAdapter");
     const model = CATALOG.find(
       (m) => m.id === params.modelId && m.task === "decision"
     );
@@ -534,14 +559,7 @@ export async function executeFileMethod(
     const patch = validateScenePatch(params.kind, params.scene);
     const setting = await getSettingWithDefault();
     const scene = { ...setting.fileTranslateSetting[params.kind], ...patch };
-    const records = await modelRecords(
-      {
-        transApis: setting.transApis.filter(
-          (api) => scene.apiSlug === api.apiSlug
-        ),
-      },
-      signal
-    ).catch((error) => {
+    const records = await modelRecords(signal).catch((error) => {
       if (signal?.aborted || error?.name === "AbortError") throw error;
       return [];
     });
@@ -591,7 +609,7 @@ export async function executeFileMethod(
       coordinates: params.requireCoordinates === true,
     };
     const records =
-      api?.apiType === "LocalAI" ? await modelRecords(setting, signal) : [];
+      api?.apiType === "LocalAI" ? await modelRecords(signal) : [];
     if (
       !isApiAvailableFor(api, capability, {
         requirements,
@@ -616,7 +634,8 @@ export async function executeFileMethod(
     const prepared = await prepareImage(
       new Blob(upload.chunks, { type: upload.type }),
       await inputSettings(),
-      signal
+      signal,
+      { validateFile: true }
     );
     if (params.kind !== undefined && !["image", "pdf"].includes(params.kind))
       throw fileError("INVALID_INPUT", "Invalid image scene.");
@@ -712,7 +731,10 @@ export function attachFileSession(port, execute = executeFileMethod) {
     if (area === "local" && ready) send({ type: "contextChanged", sessionId });
   };
   let modelChannel;
-  if (typeof BroadcastChannel !== "undefined") {
+  if (
+    process.env.REACT_APP_LITE !== "true" &&
+    typeof BroadcastChannel !== "undefined"
+  ) {
     modelChannel = new BroadcastChannel("kiss-ai-runtime-rpc");
     modelChannel.onmessage = ({ data }) => {
       if (ready && ["model-broadcast", "service-state"].includes(data?.kind))
@@ -751,7 +773,9 @@ export function attachFileSession(port, execute = executeFileMethod) {
               "ocr",
               "settings",
               "doc",
-              "doc-decision",
+              ...(process.env.REACT_APP_LITE !== "true"
+                ? ["doc-decision"]
+                : []),
             ],
             imageChunkBytes: IMAGE_CHUNK_BYTES,
           },

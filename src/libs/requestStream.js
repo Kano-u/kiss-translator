@@ -194,62 +194,64 @@ async function* fetchStreamGM(
       ontimeout: () => fail(new Error("GM stream request timeout")),
     });
   };
-  const requestHandle = bufferedOnly ? null : gmRequest({
-    ...requestOptions,
-    responseType: "stream",
-    onloadstart: async ({ response } = {}) => {
-      if (!response?.getReader) {
-        return;
-      }
-
-      readerStarted = true;
-      let reader;
-      try {
-        reader = response.getReader();
-        const decoder = new TextDecoder();
-        while (true) {
-          const { done: readerDone, value } = await reader.read();
-          if (readerDone) break;
-          for (const data of parseSSE(
-            decoder.decode(value, { stream: true })
-          )) {
-            pushedChunk = true;
-            asyncQueue.push(data);
+  const requestHandle = bufferedOnly
+    ? null
+    : gmRequest({
+        ...requestOptions,
+        responseType: "stream",
+        onloadstart: async ({ response } = {}) => {
+          if (!response?.getReader) {
+            return;
           }
-        }
-      } catch (e) {
-        if (!pushedChunk && isXrayTypedArrayError(e)) {
-          readerStarted = false;
-          readerFallbackError = e;
-          parseSSE = createSSEParser();
+
+          readerStarted = true;
+          let reader;
           try {
-            await reader?.cancel?.();
-          } catch {
-            // The broken cross-realm reader may also reject cancellation.
+            reader = response.getReader();
+            const decoder = new TextDecoder();
+            while (true) {
+              const { done: readerDone, value } = await reader.read();
+              if (readerDone) break;
+              for (const data of parseSSE(
+                decoder.decode(value, { stream: true })
+              )) {
+                pushedChunk = true;
+                asyncQueue.push(data);
+              }
+            }
+          } catch (e) {
+            if (!pushedChunk && isXrayTypedArrayError(e)) {
+              readerStarted = false;
+              readerFallbackError = e;
+              parseSSE = createSSEParser();
+              try {
+                await reader?.cancel?.();
+              } catch {
+                // The broken cross-realm reader may also reject cancellation.
+              }
+              return;
+            }
+            fail(e);
+            return;
           }
-          return;
-        }
-        fail(e);
-        return;
-      }
-      finish();
-    },
-    onprogress: (event) => pushResponseTextDelta(event),
-    onload: (event) => {
-      if (readerStarted || settled) return;
+          finish();
+        },
+        onprogress: (event) => pushResponseTextDelta(event),
+        onload: (event) => {
+          if (readerStarted || settled) return;
 
-      pushResponseTextDelta(event, true);
-      if (pushedChunk) {
-        finish();
-        return;
-      }
-      requestBuffered();
-    },
-    onerror: (e) => fail(e),
-    onabort: () =>
-      fail(new DOMException("The operation was aborted.", "AbortError")),
-    ontimeout: () => fail(new Error("GM stream request timeout")),
-  });
+          pushResponseTextDelta(event, true);
+          if (pushedChunk) {
+            finish();
+            return;
+          }
+          requestBuffered();
+        },
+        onerror: (e) => fail(e),
+        onabort: () =>
+          fail(new DOMException("The operation was aborted.", "AbortError")),
+        ontimeout: () => fail(new Error("GM stream request timeout")),
+      });
   if (bufferedOnly) requestBuffered();
 
   const abortBySignal = () => {
@@ -279,7 +281,7 @@ async function* fetchStreamGM(
  * @returns {AsyncGenerator<string>} 逐条产出 SSE data 字段。
  */
 export async function* fetchStreamNative(input, init = {}, opts = {}) {
-  if (input === "local-ai://chat") {
+  if (process.env.REACT_APP_LITE !== "true" && input === "local-ai://chat") {
     const { streamLocalChat } = await import("./localAiTransport");
     yield* streamLocalChat(init, opts);
     return;

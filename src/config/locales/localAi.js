@@ -139,26 +139,6 @@ export const LOCAL_AI_I18N = {
     vi: "Chỉ lưu văn bản và kết quả có cấu trúc. Không lưu âm thanh, ảnh và dữ liệu nhị phân.",
     ru: "Кэшируются только текст и структурированные результаты. Аудио, изображения и другие бинарные данные исключены.",
   },
-  prompt_category_vlm: {
-    zh: "视觉解析（VLM）",
-    en: "Visual parsing (VLM)",
-    zh_TW: "視覺解析（VLM）",
-    ja: "視覚解析（VLM）",
-    ko: "시각 분석(VLM)",
-    tr: "Görsel analiz (VLM)",
-    vi: "Phân tích hình ảnh (VLM)",
-    ru: "Визуальный анализ (VLM)",
-  },
-  preset_prompt_vlm_document: {
-    zh: "视觉解析（Markdown）",
-    en: "Visual parsing (Markdown)",
-    zh_TW: "視覺解析（Markdown）",
-    ja: "視覚解析（Markdown）",
-    ko: "시각 분석(Markdown)",
-    tr: "Görsel analiz (Markdown)",
-    vi: "Phân tích hình ảnh (Markdown)",
-    ru: "Визуальный анализ (Markdown)",
-  },
   vlm_prompt: {
     zh: "视觉解析提示词",
     en: "Visual parsing prompt",
@@ -766,6 +746,16 @@ export const LOCAL_AI_I18N = {
     zh: "完成",
     en: "Completed",
     zh_TW: "完成",
+  },
+  local_ai_models_expand_section: {
+    zh: "展开",
+    en: "Expand",
+    zh_TW: "展開",
+  },
+  local_ai_models_collapse_section: {
+    zh: "收起",
+    en: "Collapse",
+    zh_TW: "收起",
   },
   local_ai_models_mirror: {
     zh: "下载源镜像",

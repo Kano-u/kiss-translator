@@ -1,23 +1,27 @@
 import { useMemo, useRef, useState } from "react";
-import ApiRoundedIcon from "@mui/icons-material/ApiRounded";
-import BookmarksRoundedIcon from "@mui/icons-material/BookmarksRounded";
-import BugReportRoundedIcon from "@mui/icons-material/BugReportRounded";
-import CloudSyncRoundedIcon from "@mui/icons-material/CloudSyncRounded";
-import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import DescriptionRoundedIcon from "@mui/icons-material/DescriptionRounded";
-import InfoRoundedIcon from "@mui/icons-material/InfoRounded";
-import KeyboardRoundedIcon from "@mui/icons-material/KeyboardRounded";
-import LanguageRoundedIcon from "@mui/icons-material/LanguageRounded";
-import SegmentRoundedIcon from "@mui/icons-material/SegmentRounded";
-import PaletteRoundedIcon from "@mui/icons-material/PaletteRounded";
-import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
-import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
-import SubtitlesRoundedIcon from "@mui/icons-material/SubtitlesRounded";
-import ImageRoundedIcon from "@mui/icons-material/ImageRounded";
-import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
-import FileUploadRoundedIcon from "@mui/icons-material/FileUploadRounded";
-import MemoryRoundedIcon from "@mui/icons-material/MemoryRounded";
-import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import {
+  ApiRoundedIcon,
+  BookmarksRoundedIcon,
+  BugReportRoundedIcon,
+  CloseRoundedIcon,
+  CloudSyncRoundedIcon,
+  DescriptionRoundedIcon,
+  ExtensionRoundedIcon,
+  FileUploadRoundedIcon,
+  ImageRoundedIcon,
+  InfoRoundedIcon,
+  KeyboardRoundedIcon,
+  LanguageRoundedIcon,
+  MemoryRoundedIcon,
+  OpenInNewRoundedIcon,
+  PaletteRoundedIcon,
+  SearchRoundedIcon,
+  SegmentRoundedIcon,
+  SelectAllRoundedIcon,
+  SubtitlesRoundedIcon,
+  TroubleshootRoundedIcon,
+  TuneRoundedIcon,
+} from "../../components/icons";
 import { openFileTranslatePage } from "../../libs/navigation";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import Logo from "../../components/Logo";
@@ -39,7 +43,12 @@ function SearchHighlight({ text, terms, uiLang }) {
   );
 }
 
-export default function Navigator({ open, isMobile = false, onClose }) {
+export default function Navigator({
+  open,
+  isMobile = false,
+  onClose,
+  onLocalAiUnavailable,
+}) {
   const i18n = useI18n();
   const {
     setting: { uiLang },
@@ -151,7 +160,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
                     "plugins",
                     i18n("provider_plugins", "接口插件"),
                     "/plugins",
-                    ApiRoundedIcon,
+                    ExtensionRoundedIcon,
                   ],
                 ]
               : []),
@@ -159,7 +168,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
               ? [
                   [
                     "local-ai",
-                    i18n("local_ai_title", "本地 AI"),
+                    i18n("local_ai_title", "Local AI"),
                     "/local-ai",
                     MemoryRoundedIcon,
                   ],
@@ -190,7 +199,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
                     "diagnostics",
                     i18n("diagnostics_title"),
                     "/diagnostics",
-                    BugReportRoundedIcon,
+                    TroubleshootRoundedIcon,
                   ],
                 ]
               : []),
@@ -201,10 +210,12 @@ export default function Navigator({ open, isMobile = false, onClose }) {
         ...group,
         items: group.items.map((item) => [
           ...item,
-          getSettingsSearchEntries(item[0], i18n, uiLang, {
-            isExt,
-            isAutoTranslateClipboardSupported,
-          }),
+          process.env.REACT_APP_LITE === "true" && item[0] === "local-ai"
+            ? []
+            : getSettingsSearchEntries(item[0], i18n, uiLang, {
+                isExt,
+                isAutoTranslateClipboardSupported,
+              }),
         ]),
       })),
     [i18n, uiLang]
@@ -246,6 +257,17 @@ export default function Navigator({ open, isMobile = false, onClose }) {
                       <OpenInNewRoundedIcon
                         sx={{ fontSize: 16, opacity: 0.65, ml: "auto" }}
                       />
+                    </button>
+                  ) : process.env.REACT_APP_LITE === "true" &&
+                    id === "local-ai" ? (
+                    <button
+                      type="button"
+                      className="kt-options-nav__link"
+                      aria-haspopup="dialog"
+                      onClick={onLocalAiUnavailable}
+                    >
+                      <Icon />
+                      <span>{label}</span>
                     </button>
                   ) : (
                     <NavLink
@@ -334,6 +356,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
     i18n,
     isMobile,
     onClose,
+    onLocalAiUnavailable,
     location.pathname,
     location.search,
   ]);
@@ -360,6 +383,7 @@ export default function Navigator({ open, isMobile = false, onClose }) {
             className="kt-options-brand__name"
           >
             {i18n("app_name")}
+            {process.env.REACT_APP_LITE === "true" && " Lite"}
           </span>
           <span className="kt-options-brand__version">
             v{process.env.REACT_APP_VERSION}

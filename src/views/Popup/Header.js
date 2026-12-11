@@ -1,9 +1,11 @@
-import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import DragIndicatorRoundedIcon from "@mui/icons-material/DragIndicatorRounded";
-import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
-import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
-import CropRoundedIcon from "@mui/icons-material/CropRounded";
-import InsertDriveFileRoundedIcon from "@mui/icons-material/InsertDriveFileRounded";
+import {
+  CloseRoundedIcon,
+  CropRoundedIcon,
+  DragIndicatorRoundedIcon,
+  InsertDriveFileRoundedIcon,
+  OpenInNewRoundedIcon,
+  SettingsRoundedIcon,
+} from "../../components/icons";
 import IconButton from "@mui/material/IconButton";
 import SupportButton from "./SupportButton";
 import Logo from "../../components/Logo";
@@ -22,7 +24,9 @@ export default function Header({
   children,
 }) {
   const i18n = useI18n();
-  const appName = process.env.REACT_APP_NAME || "KISS Translator";
+  const appName =
+    (process.env.REACT_APP_NAME || "KISS Translator") +
+    (process.env.REACT_APP_LITE === "true" ? " Lite" : "");
 
   const handleHomepage = () => {
     window.open(process.env.REACT_APP_SITEURL, "_blank", "noopener,noreferrer");

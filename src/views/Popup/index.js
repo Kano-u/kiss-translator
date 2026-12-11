@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
+import { AutorenewRoundedIcon } from "../../components/icons";
 import Button from "@mui/material/Button";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
@@ -193,7 +193,7 @@ export function Trantab({ isSeparate = false, isVisible = true }) {
   const lastClipboardTextRef = useRef("");
   const textRef = useRef(text);
 
-  const separateWindowTitle = `${i18n("popup_text_translation")} · ${process.env.REACT_APP_NAME}`;
+  const separateWindowTitle = `${i18n("popup_text_translation")} · ${process.env.REACT_APP_NAME}${process.env.REACT_APP_LITE === "true" ? " Lite" : ""}`;
   useEffect(() => {
     if (!isSeparate) return undefined;
     const previousTitle = document.title;

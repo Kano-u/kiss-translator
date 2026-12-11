@@ -89,7 +89,7 @@ export const OPT_TRANS_DOUBAO_VOLCENGINE = "DoubaoVolcengine"; // 豆包接口�
 export const OPT_ALL_TRANS_TYPES = [
   OPT_TRANS_BUILTINAI,
   OPT_TRANS_SYSTEM_TTS,
-  OPT_TRANS_LOCALAI,
+  ...(process.env.REACT_APP_LITE !== "true" ? [OPT_TRANS_LOCALAI] : []),
   OPT_TRANS_GOOGLE,
   OPT_TRANS_GOOGLE_2,
   OPT_TRANS_GOOGLE_CLOUD,
