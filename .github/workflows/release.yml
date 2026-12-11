@@ -49,49 +49,8 @@ jobs:
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           folder: build/web
-  create-release:
+  release:
     needs: build
-    runs-on: ubuntu-24.04
-    outputs:
-      upload_url: ${{ steps.create-release.outputs.upload_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Extract Release Notes
-        id: extract_notes
-        shell: bash
-        run: |
-          LOG_FILE="CHANGELOG.md"
-          
-          if [ -f "$LOG_FILE" ]; then
-            # 使用 awk 提取：从第一个 "## " 后面开始，直到遇到下一个 "## " 停止
-            # 这里的逻辑假设最新日志在文件最上方
-            NOTES=$(awk '/^## / {if (p) exit; p=1; next} p' "$LOG_FILE")
-          else
-            NOTES="Release ${{ github.ref }}"
-          fi
-          
-          # 处理多行文本并写入 GITHUB_OUTPUT
-          {
-            echo "body<<EOF"
-            echo "$NOTES"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - uses: actions/create-release@v1
-        id: create-release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: Release ${{ github.ref }}
-          body: ${{ steps.extract_notes.outputs.body }}
-          draft: false
-          prerelease: false
-  upload-release:
-    needs: [build, create-release]
-    strategy:
-      matrix:
-        client: ["chrome", "edge", "firefox", "userscript", "thunderbird"]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -99,11 +58,23 @@ jobs:
         with:
           name: build-artifacts
           path: build
-      - uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Collect release assets
+        run: |
+          mkdir -p dist
+          for client in chrome edge firefox thunderbird userscript; do
+            cp "build/$client.zip" "dist/kiss-translator_${GITHUB_REF_NAME}_$client.zip"
+          done
+      - name: Extract release notes
+        id: notes
+        run: |
+          {
+            echo "body<<EOF"
+            awk '/^## / {if (p) exit; p=1; next} p' CHANGELOG.md
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
         with:
-          upload_url: ${{ needs.create-release.outputs.upload_url }}
-          asset_path: ./build/${{ matrix.client }}.zip
-          asset_name: kiss-translator_${{ github.ref_name }}_${{ matrix.client }}.zip
-          asset_content_type: application/zip
+          tag_name: ${{ github.ref_name }}
+          name: KISS Translator ${{ github.ref_name }}
+          body: ${{ steps.notes.outputs.body }}
+          files: dist/*.zip
