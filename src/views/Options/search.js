@@ -2,6 +2,21 @@
 // not exist in the DOM yet. Never include user-entered values or credentials.
 export const SETTINGS_SEARCH_KEYS = {
   diagnostics: ["diagnostics_title", "diagnostics_query", "diagnostics_export"],
+  doubao: [
+    "doubao_accounts_title",
+    "doubao_accounts_description",
+    "doubao_accounts_empty",
+    "doubao_accounts_count",
+    "doubao_accounts_rotation_note",
+    "doubao_accounts_test_hint",
+    "doubao_account_label",
+    "doubao_account_cookie_hidden",
+    "doubao_account_test",
+    "doubao_account_testing",
+    "doubao_account_test_success",
+    "doubao_account_test_result",
+    "doubao_account_test_failed",
+  ],
   overview: [
     "ui_lang",
     "popup_default_view",
@@ -355,6 +370,7 @@ export const SETTINGS_SEARCH_PAGES = {
   "/input": "input",
   "/subtitle": "subtitle",
   "/apis": "apis",
+  "/doubao": "doubao",
   "/terms": "terms",
   "/prompts": "prompts",
   "/sync": "sync",

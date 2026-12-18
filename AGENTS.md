@@ -88,3 +88,4 @@ pnpm build:web
 - **自动化发版 Skill**：[.agents/skills/release-kiss-translator/SKILL.md](.agents/skills/release-kiss-translator/SKILL.md)
 - **代码与 PR 审查规范（Review Checklist & SOP）**：[.agents/skills/review-kiss-translator/SKILL.md](.agents/skills/review-kiss-translator/SKILL.md)
 - **贡献与 PR 规范**：[CONTRIBUTING.md](CONTRIBUTING.md)
+- **本 fork 开发速查（仓库分工 / 设置页清单 / 豆包协议）**：[docs/fork-guide.md](docs/fork-guide.md)

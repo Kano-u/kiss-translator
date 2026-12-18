@@ -23,6 +23,7 @@ import {
 } from "react";
 import { isGm, isExt } from "../../libs/client";
 import Diagnostics from "./Diagnostics";
+import DoubaoAccounts from "./DoubaoAccounts";
 import { STOKEY_SETTING } from "../../config";
 import { AlertProvider } from "../../hooks/Alert";
 import { ConfirmProvider } from "../../hooks/Confirm";
@@ -175,6 +176,7 @@ function OptionsRouter({ pendingKeys }) {
           <Route path="subtitle" element={<SubtitleSetting />} />
           <Route path="image-translate" element={<ImageTranslate />} />
           <Route path="apis" element={<Apis />} />
+          <Route path="doubao" element={<DoubaoAccounts />} />
           <Route
             path="plugins"
             element={

@@ -14,6 +14,7 @@
 - [开发者指南（DEVELOPER.md）](DEVELOPER.md)：本地环境搭建、目录架构、双构建体系（CRA + Vite）、环境变量、测试矩阵与浏览器调试技巧。
 - [核心系统架构（architecture.md）](architecture.md)：多端运行拓扑、服务与插件宿主、Local AI、文件翻译、YouTube 字幕与同步架构详图。
 - [AI 协作入口（AGENTS.md）](../AGENTS.md) / [CLAUDE.md](../CLAUDE.md)：面向 AI Coding Agent 的精简工程红线、高频命令与按需索引。
+- [本 fork 开发速查（仓库分工 / 设置页清单 / 豆包协议）](fork-guide.md)：面向 `D:\2\doubao-translator` + 本仓库协作的高信噪比入口。
 - [代码与 PR 审查规范（review-kiss-translator）](../.agents/skills/review-kiss-translator/SKILL.md)：面向 AI Agent 与维护者的只读代码/PR 审查清单、高危雷区与标准报告模板。
 - [版本号管理与发布指南（VERSION_MANAGEMENT.md）](../VERSION_MANAGEMENT.md)：版本号自动同步机制与合规发版流程（配套 Skill 见 [.agents/skills/release-kiss-translator/SKILL.md](../.agents/skills/release-kiss-translator/SKILL.md)）。
 

@@ -12,6 +12,7 @@ import {
   InfoRoundedIcon,
   KeyboardRoundedIcon,
   LanguageRoundedIcon,
+  LockOutlinedIcon,
   MemoryRoundedIcon,
   OpenInNewRoundedIcon,
   PaletteRoundedIcon,
@@ -146,6 +147,12 @@ export default function Navigator({
               i18n("options_service_config", "服务配置"),
               "/apis",
               ApiRoundedIcon,
+            ],
+            [
+              "doubao",
+              i18n("doubao_accounts_title"),
+              "/doubao",
+              LockOutlinedIcon,
             ],
             [
               "prompts",

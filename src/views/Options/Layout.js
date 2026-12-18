@@ -32,6 +32,7 @@ import SettingsSearchTarget from "./SettingsSearchTarget";
 
 const WIDE_PAGE_PATHS = new Set([
   "/apis",
+  "/doubao",
   "/plugins",
   "/playground",
   "/diagnostics",
@@ -301,6 +302,10 @@ export default function Layout() {
           "options_image_translate_description",
           "网页图片悬停识别、截图框选翻译与模型配置"
         ),
+      ],
+      "/doubao": [
+        i18n("doubao_accounts_title"),
+        i18n("doubao_accounts_description"),
       ],
       "/apis": [
         i18n("options_service_config", "服务配置"),
