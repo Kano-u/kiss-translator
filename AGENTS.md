@@ -89,3 +89,8 @@ pnpm build:web
 - **代码与 PR 审查规范（Review Checklist & SOP）**：[.agents/skills/review-kiss-translator/SKILL.md](.agents/skills/review-kiss-translator/SKILL.md)
 - **贡献与 PR 规范**：[CONTRIBUTING.md](CONTRIBUTING.md)
 - **本 fork 开发速查（仓库分工 / 设置页清单 / 豆包协议）**：[docs/fork-guide.md](docs/fork-guide.md)
+
+
+## 发布回复要求
+
+每次发布完成后，必须同时告知用户：发布页链接、油猴脚本直链、设置页链接（`https://kano-u.github.io/kiss-translator/options.html`）和豆包账号设置页链接（`https://kano-u.github.io/kiss-translator/options.html#/doubao`）。
