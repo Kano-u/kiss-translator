@@ -68,6 +68,8 @@ jobs:
             chrome-lite edge-lite firefox-lite; do
             cp "build/$client.zip" "dist/kiss-translator_${GITHUB_REF_NAME}_$client.zip"
           done
+          cp "build/userscript/kiss-translator.user.js" "dist/kiss-translator.user.js"
+          cp "build/userscript/kiss-translator-ios-safari.user.js" "dist/kiss-translator-ios-safari.user.js"
       - name: Extract release notes
         id: notes
         run: |
@@ -81,4 +83,6 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: KISS Translator ${{ github.ref_name }}
           body: ${{ steps.notes.outputs.body }}
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.user.js
