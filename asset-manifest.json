@@ -1,12 +1,12 @@
 {
   "files": {
-    "main.js": "/assets/homepage/main.a2d3f852.js",
+    "main.js": "/assets/homepage/main.afaab4d8.js",
     "options.js": "/options.js",
     "kiss-translator.user.js": "/kiss-translator.user.js",
-    "static/js/534.a45adca3.chunk.js": "/static/js/534.a45adca3.chunk.js",
+    "static/js/534.e785dde2.chunk.js": "/static/js/534.e785dde2.chunk.js",
     "options.html": "/options.html",
     "index.html": "/index.html",
-    "fileTranslate.js": "/assets/homepage/fileTranslate.fdf2d029.js",
+    "fileTranslate.js": "/assets/homepage/fileTranslate.0568f9f2.js",
     "assets/homepage/673.c0bb15f7.chunk.js": "/assets/homepage/673.c0bb15f7.chunk.js",
     "assets/homepage/80.e250397a.chunk.css": "/assets/homepage/80.e250397a.chunk.css",
     "assets/homepage/80.fb1722a4.chunk.js": "/assets/homepage/80.fb1722a4.chunk.js",
@@ -304,6 +304,6 @@
     "assets/pdf/cmaps/CNS2-V.bcmap": "/assets/pdf/cmaps/CNS2-V.bcmap"
   },
   "entrypoints": [
-    "assets/homepage/main.a2d3f852.js"
+    "assets/homepage/main.afaab4d8.js"
   ]
 }
