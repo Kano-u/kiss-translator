@@ -27,7 +27,7 @@ jest.mock("./storage", () => ({
   getSettingWithDefault: jest.fn(() => Promise.resolve({ httpTimeout: 1000 })),
 }));
 
-import { DOUBAO_COOKIE } from "../config/doubao-cookie";
+import { DOUBAO_COOKIES } from "../config/doubao-cookie";
 import { fetchStreamNative, requestStream } from "./requestStream";
 
 describe("fetchStreamNative", () => {
@@ -359,8 +359,8 @@ describe("requestStream in userscript", () => {
     const first = iterator.next();
     await waitForRequestDetails();
 
-    expect(requestDetails.headers.cookie).toBe(DOUBAO_COOKIE);
-    expect(requestDetails.cookie).toBe(DOUBAO_COOKIE);
+    expect(DOUBAO_COOKIES).toContain(requestDetails.headers.cookie);
+    expect(DOUBAO_COOKIES).toContain(requestDetails.cookie);
     expect(requestDetails.anonymous).toBe(false);
 
     requestDetails.onprogress({ responseText: "data: one\n\n" });

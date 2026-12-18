@@ -12,16 +12,23 @@ const targetPath = path.resolve(
 );
 
 const text = fs.readFileSync(envPath, "utf8");
-const matched = text.match(/^DOUBAO_COOKIE='([^']*)'/m);
-if (!matched?.[1]) {
-  throw new Error(`未在 ${envPath} 找到 DOUBAO_COOKIE`);
+const readCookie = (key) =>
+  text.match(new RegExp(`^${key}='([^']*)'`, "m"))?.[1];
+
+const cookies = ["DOUBAO_COOKIE", "DOUBAO_COOKIE_2"]
+  .map(readCookie)
+  .filter(Boolean);
+if (cookies.length === 0) {
+  throw new Error(`未在 ${envPath} 找到 DOUBAO_COOKIE / DOUBAO_COOKIE_2`);
 }
 
-const source = `// 由 pnpm cookie:sync 从 Brave 抓取并生成，请勿手改。
-export const DOUBAO_COOKIE = ${JSON.stringify(matched[1])};
+const source = `// 由 pnpm cookie:sync 抓取并生成，请勿手改。
+export const DOUBAO_COOKIES = ${JSON.stringify(cookies, null, 2)};
 `;
 
 fs.writeFileSync(targetPath, source);
 console.log(
-  `已同步豆包 Cookie：${matched[1].length} 字符 → ${targetPath}`
+  `已同步 ${cookies.length} 份豆包 Cookie（${cookies
+    .map((cookie) => cookie.length)
+    .join(" / ")} 字符）→ ${targetPath}`
 );
